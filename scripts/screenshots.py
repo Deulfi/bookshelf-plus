@@ -32,6 +32,15 @@ def shoot(page: Page, name: str, *, full_page: bool = False) -> None:
     print(f"saved {name}.png")
 
 
+def open_reader(page: Page, base: str) -> None:
+    page.goto(base)
+    page.click("a.book-card:has-text('Pride and Prejudice')")
+    page.click("a:has-text('Read in Browser')")
+    page.wait_for_selector("#reader-status", state="hidden")
+    page.mouse.move(200, 400)
+    page.mouse.wheel(0, -300)  # an earlier shot's position starts below the heading
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--url", default="http://localhost:8765")
@@ -70,6 +79,18 @@ def main() -> None:
         shoot(page, "mobile-book")
         page.goto(f"{base}/stats")
         shoot(page, "mobile-stats")
+        # The reader comes last: an opened book shows up under "Continue reading".
+        open_reader(page, base)
+        shoot(page, "mobile-reader")
+        page.context.close()
+
+        # Wide enough that the settings don't cover the text.
+        wide = {"viewport": {"width": 1500, "height": 900}, "device_scale_factor": 2}
+        page = browser.new_context(color_scheme="light", **wide).new_page()
+        login(page, base)
+        open_reader(page, base)
+        page.click("#reader-top [aria-label='Reader settings']")
+        shoot(page, "reader")
         page.context.close()
 
         page = browser.new_context(color_scheme="light", **desktop).new_page()

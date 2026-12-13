@@ -35,7 +35,14 @@ BOOKS = [
     ("Middlemarch", "George Eliot", None, ((44, 62, 80), (22, 30, 40)), None, None),
     ("Anne of Green Gables", "L. M. Montgomery", None, None, None, None),
     ("The Time Machine", "H. G. Wells", None, ((26, 82, 118), (10, 36, 56)), 1.0, "PocketBook Era"),
-    ("Jane Eyre", "Charlotte Brontë", None, ((120, 40, 48), (60, 18, 24)), None, None),
+    (
+        "Jane Eyre",
+        "Charlotte Brontë",
+        None,
+        ((120, 40, 48), (60, 18, 24)),
+        0.46,
+        "Kobo Libra Colour",
+    ),
     ("The Odyssey", "Homer", None, None, 0.08, "Kobo Libra Colour"),
     ("Dracula", "Bram Stoker", None, ((30, 30, 34), (90, 14, 20)), 0.34, "Kobo Libra Colour"),
     (
@@ -56,23 +63,91 @@ BOOKS = [
         None,
         None,
     ),
-    (
-        "Pride and Prejudice",
-        "Jane Austen",
-        None,
-        ((214, 196, 170), (150, 110, 90)),
-        0.46,
-        "Kobo Libra Colour",
-    ),
+    ("Pride and Prejudice", "Jane Austen", None, ((214, 196, 170), (150, 110, 90)), None, None),
 ]
 
+CHAPTERS = 24
 DESCRIPTION = (
-    "A demo book generated for development. It contains no real text, but its metadata, "
+    "A demo book generated for development. All its chapters have the same text, but its metadata, "
     "cover and reading progress behave exactly like a real e-book in your library."
 )
+# Chapters and description of the books whose pages are in the README's screenshots.
+DETAILS = {
+    "Dracula": (
+        27,
+        "Jonathan Harker travels to Transylvania to sell a house in London to Count Dracula. "
+        "It doesn't take him long to notice that he is not a guest but a prisoner.",
+    ),
+    "Moby-Dick": (
+        135,
+        "Ishmael goes to sea on the whaler Pequod and finds out that Captain Ahab is after a "
+        "single whale: the white one that took his leg.",
+    ),
+}
+
+# The opening of "Pride and Prejudice" (1813), the text of every chapter of every demo book.
+TEXT = """
+It is a truth universally acknowledged, that a single man in possession of a good fortune, must be
+in want of a wife.
+
+However little known the feelings or views of such a man may be on his first entering a
+neighbourhood, this truth is so well fixed in the minds of the surrounding families, that he is
+considered as the rightful property of some one or other of their daughters.
+
+“My dear Mr. Bennet,” said his lady to him one day, “have you heard that Netherfield Park is let at
+last?”
+
+Mr. Bennet replied that he had not.
+
+“But it is,” returned she; “for Mrs. Long has just been here, and she told me all about it.”
+
+Mr. Bennet made no answer.
+
+“Do not you want to know who has taken it?” cried his wife impatiently.
+
+“<em>You</em> want to tell me, and I have no objection to hearing it.”
+
+This was invitation enough.
+
+“Why, my dear, you must know, Mrs. Long says that Netherfield is taken by a young man of large
+fortune from the north of England; that he came down on Monday in a chaise and four to see the
+place, and was so much delighted with it that he agreed with Mr. Morris immediately; that he is to
+take possession before Michaelmas, and some of his servants are to be in the house by the end of
+next week.”
+
+“What is his name?”
+
+“Bingley.”
+
+“Is he married or single?”
+
+“Oh! single, my dear, to be sure! A single man of large fortune; four or five thousand a year. What
+a fine thing for our girls!”
+
+“How so? how can it affect them?”
+
+“My dear Mr. Bennet,” replied his wife, “how can you be so tiresome! You must know that I am
+thinking of his marrying one of them.”
+
+“Is that his design in settling here?”
+
+“Design! nonsense, how can you talk so! But it is very likely that he <em>may</em> fall in love with
+one of them, and therefore you must visit him as soon as he comes.”
+"""
 
 
-def make_epub(title, author, series, colours) -> bytes:
+def make_epub(title, author, series, colours, chapters, description) -> bytes:
+    numbers = range(1, chapters + 1)
+    items = "".join(
+        f'<item id="c{n}" href="c{n}.xhtml" media-type="application/xhtml+xml"/>' for n in numbers
+    )
+    spine = "".join(f'<itemref idref="c{n}"/>' for n in numbers)
+    contents = "".join(
+        f'<navPoint id="n{n}" playOrder="{n}"><navLabel><text>Chapter {n}</text></navLabel>'
+        f'<content src="c{n}.xhtml"/></navPoint>'
+        for n in numbers
+    )
+    paragraphs = "".join(f"<p>{p}</p>" for p in TEXT.strip().split("\n\n"))
     meta = ""
     if series:
         meta += f'<meta name="calibre:series" content="{escape(series[0])}"/>'
@@ -85,11 +160,17 @@ def make_epub(title, author, series, colours) -> bytes:
   <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
     <dc:title>{escape(title)}</dc:title><dc:creator>{escape(author)}</dc:creator>
     <dc:language>en</dc:language><dc:publisher>Public Domain Press</dc:publisher>
-    <dc:description>{escape(DESCRIPTION)}</dc:description>{meta}
+    <dc:description>{escape(description)}</dc:description>{meta}
   </metadata>
-  <manifest><item id="t" href="t.xhtml" media-type="application/xhtml+xml"/>{cover_item}</manifest>
-  <spine><itemref idref="t"/></spine>
+  <manifest>
+    <item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>{items}{cover_item}
+  </manifest>
+  <spine toc="ncx">{spine}</spine>
 </package>"""
+    ncx = (
+        '<?xml version="1.0"?><ncx version="2005-1" '
+        f'xmlns="http://www.daisy.org/z3986/2005/ncx/"><navMap>{contents}</navMap></ncx>'
+    )
     container = (
         '<?xml version="1.0"?><container version="1.0" '
         'xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles>'
@@ -101,7 +182,14 @@ def make_epub(title, author, series, colours) -> bytes:
         archive.writestr("mimetype", "application/epub+zip")
         archive.writestr("META-INF/container.xml", container)
         archive.writestr("content.opf", opf)
-        archive.writestr("t.xhtml", f"<html><body><h1>{escape(title)}</h1></body></html>")
+        archive.writestr("toc.ncx", ncx)
+        for n in numbers:
+            archive.writestr(
+                f"c{n}.xhtml",
+                f'<html xmlns="http://www.w3.org/1999/xhtml"><head><title>{escape(title)}</title>'
+                "<style>body { font-family: Georgia, serif }</style></head>"
+                f"<body><h1>Chapter {n}</h1>{paragraphs}</body></html>",
+            )
         if colours:
             archive.writestr("cover.jpg", make_cover(title, author, *colours))
     return buffer.getvalue()
@@ -237,7 +325,8 @@ def main() -> None:
         }
         read_books = []
         for title, author, series, colours, progress, device in BOOKS:
-            data = make_epub(title, author, series, colours)
+            chapters, description = DETAILS.get(title, (CHAPTERS, DESCRIPTION))
+            data = make_epub(title, author, series, colours, chapters, description)
             filename = f"{author} - {title}.epub"
             response = client.post("/api/books", files={"file": (filename, data)})
             print(f"{response.status_code} {title}")
@@ -250,12 +339,13 @@ def main() -> None:
                 path.write_bytes(data)
                 document = partial_md5(path)
             read_books.append((title, author, document, progress))
+            chapter = max(1, round(progress * chapters))
             client.put(
                 "/syncs/progress",
                 headers=sync_headers,
                 json={
                     "document": document,
-                    "progress": "/body/DocFragment[5]/body/p[3]/text().0",
+                    "progress": f"/body/DocFragment[{chapter}]/body/p[3]/text().0",
                     "percentage": progress,
                     "device": device,
                     "device_id": device.lower().replace(" ", "-"),
