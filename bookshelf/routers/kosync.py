@@ -80,7 +80,7 @@ def register(payload: RegisterRequest, db: DB, settings: AppSettings) -> dict:
     if not settings.allow_registration:
         raise KosyncError(402, 2005, "User registration is disabled.")
     if not users.has_users(db):  # the first account must be the administrator's
-        raise KosyncError(402, 2005, "Open Bookshelf in a browser and create the first account.")
+        raise KosyncError(402, 2005, "Open Bookshelf+ in a browser and create the first account.")
     if not payload.username or not payload.password:
         raise KosyncError(403, 2003, "Invalid request")
     if not _SYNC_KEY.fullmatch(payload.password):  # KOReader sends md5(password)

@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <feed xmlns="http://www.w3.org/2005/Atom">
   <id>urn:bookshelf:root</id>
-  <title>Bookshelf</title>
+  <title>Bookshelf+</title>
   <updated>{{ now }}</updated>
-  <author><name>Bookshelf</name></author>
+  <author><name>Bookshelf+</name></author>
   <link rel="self" href="/opds" type="{{ navigation_type }}"/>
   <link rel="start" href="/opds" type="{{ navigation_type }}"/>
   <link rel="search" href="/opds/search.xml" type="application/opensearchdescription+xml"/>

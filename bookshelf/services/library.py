@@ -25,7 +25,7 @@ from .metadata import BookMetadata, extract_metadata
 
 logger = logging.getLogger(__name__)
 
-STATUSES = ("all", "reading", "unread", "finished")
+STATUSES = ("all", "unfinished", "reading", "unread", "finished")
 SORTS = ("recent", "title", "author", "last_read")
 FINISHED_THRESHOLD = 0.98
 # Books with at least this many spine items (≈ chapters) — web novels — are "finished" only
@@ -635,7 +635,9 @@ def find_books(
     """
 
     def apply(statement: Select) -> Select:
-        if status in STATUSES and status != "all":
+        if status == "unfinished":
+            statement = statement.where(_status != "finished")
+        elif status in STATUSES and status != "all":
             statement = statement.where(_status == status)
         if device_only:
             statement = statement.where(Book.device_sync_at.is_not(None))
@@ -747,6 +749,7 @@ def count_by_status(db: Session, user: User, text: str = "") -> dict[str, int]:
     for status, count in db.execute(statement.group_by(_status)):
         counts[status] = count
         counts["all"] += count
+    counts["unfinished"] = counts["all"] - counts["finished"]
     return counts
 
 

@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% from "_macros.html" import alert %}
-{% block title %}Settings · Bookshelf{% endblock %}
+{% block title %}Settings · Bookshelf+{% endblock %}
 
 {% macro copy_field(id, value) -%}
 <div class="copy-field">
@@ -34,7 +34,7 @@
     <ol class="steps">
       <li>In KOReader, open a book and go to <strong>Tools → Progress sync → Custom sync server</strong>.</li>
       <li>Enter the server address above.</li>
-      <li>Choose <strong>Login</strong> and use your Bookshelf username and password.</li>
+      <li>Choose <strong>Login</strong> and use your Bookshelf+ username and password.</li>
       <li>Optionally enable automatic sync. The default document matching (“Binary”) works best.</li>
     </ol>
     {% endcall %}
@@ -50,7 +50,7 @@
     {% call howto() %}
     <ol class="steps">
       <li>In KOReader’s file browser, open <strong>Search → OPDS catalog</strong> and tap <strong>+</strong>.</li>
-      <li>Enter the catalog address with your Bookshelf username and password.</li>
+      <li>Enter the catalog address with your Bookshelf+ username and password.</li>
     </ol>
     {% endcall %}
   </section>
@@ -59,9 +59,9 @@
   <section class="card" id="library-folder">
     <h2>{{ icon('sync', 18) }} Library folders</h2>
     {% if scanner.shared %}
-    <p class="card-sub">All books live in the shared library folder. Bookshelf scans it on startup: new files are added (to the first administrator), entries whose file is gone are removed.</p>
+    <p class="card-sub">All books live in the shared library folder. Bookshelf+ scans it on startup: new files are added (to the first administrator), entries whose file is gone are removed.</p>
     {% else %}
-    <p class="card-sub">Every user has a library folder in the data directory (<code>books/&lt;user id&gt;/</code>), with a folder per book like Audiobookshelf (Author/Series/Vol 1 - Title). Bookshelf scans all of them on startup: new files are added, entries whose file is gone are removed. Users can also scan their own folder with the Scan button.</p>
+    <p class="card-sub">Every user has a library folder in the data directory (<code>books/&lt;user id&gt;/</code>), with a folder per book like Audiobookshelf (Author/Series/Vol 1 - Title). Bookshelf+ scans all of them on startup: new files are added, entries whose file is gone are removed. Users can also scan their own folder with the Scan button.</p>
     {% endif %}
     <div class="setting-rows">
       <form method="post" action="/settings/scan-interval" class="setting-row">
@@ -165,11 +165,11 @@
     {% endfor %}
     {% call howto() %}
     <ol class="steps">
-      <li>In KOReader’s file browser, open <strong>Search → OPDS catalog</strong>, tap <strong>+</strong> and add a catalog with one of the addresses above and your Bookshelf username and password. Enable <strong>Sync catalog</strong>.</li>
+      <li>In KOReader’s file browser, open <strong>Search → OPDS catalog</strong>, tap <strong>+</strong> and add a catalog with one of the addresses above and your Bookshelf+ username and password. Enable <strong>Sync catalog</strong>.</li>
       <li>In the OPDS catalog menu, choose the folder for synced books.</li>
       <li>Run <strong>Sync</strong> (for example by long-pressing the catalog). KOReader downloads the books added since the last sync, newest first.</li>
     </ol>
-    <p class="small muted sync-note">KOReader downloads at most 50 books per sync by default. Raise that limit for the first sync of a large library, or use <strong>Force sync</strong>. Books removed in Bookshelf stay on the e-reader.</p>
+    <p class="small muted sync-note">KOReader downloads at most 50 books per sync by default. Raise that limit for the first sync of a large library, or use <strong>Force sync</strong>. Books removed in Bookshelf+ stay on the e-reader.</p>
     {% endcall %}
   </section>
 
@@ -182,7 +182,7 @@
     </div>
     {% call howto() %}
     <ol class="steps">
-      <li>In KOReader’s file browser, open <strong>Cloud storage</strong>, tap <strong>+</strong> and add a <strong>WebDAV</strong> server with the address above and your Bookshelf username and password. Leave the folder empty.</li>
+      <li>In KOReader’s file browser, open <strong>Cloud storage</strong>, tap <strong>+</strong> and add a <strong>WebDAV</strong> server with the address above and your Bookshelf+ username and password. Leave the folder empty.</li>
       <li>Open a book, then <strong>Tools → Reading statistics → Settings → Cloud sync</strong>, pick that server and choose its main folder.</li>
       <li>Run <strong>Synchronize now</strong> (or let KOReader sync automatically). Repeat steps 1–2 on each device; KOReader merges their statistics.</li>
     </ol>
@@ -257,7 +257,7 @@
     <p class="card-sub">Your password is also used by KOReader and OPDS.</p>
     {% else %}
     <h2>{{ icon('key', 18) }} Device password</h2>
-    <p class="card-sub">{% if auth_mode == 'none' %}This Bookshelf has no login page{% else %}You sign in through your proxy{% endif %}, but KOReader, OPDS and WebDAV still sign in with <strong>{{ user.username }}</strong> and a password. Set it here.</p>
+    <p class="card-sub">{% if auth_mode == 'none' %}This Bookshelf+ has no login page{% else %}You sign in through your proxy{% endif %}, but KOReader, OPDS and WebDAV still sign in with <strong>{{ user.username }}</strong> and a password. Set it here.</p>
     {% endif %}
     {{ alert(password_error) }}
     {{ alert(password_notice, 'ok') }}

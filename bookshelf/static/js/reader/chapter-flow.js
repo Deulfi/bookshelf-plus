@@ -5,6 +5,8 @@
 // The hint appears as soon as an edge with a neighbouring chapter is reached, then fills while
 // overscrolling. Both directions use the same rule: only input that arrives while the reader is
 // already resting at the edge counts, so the scroll that brings you to the edge never does.
+//
+// On the last screen of the book the same hint says so instead, in both reading modes.
 
 export class ChapterFlow {
     #engine
@@ -196,9 +198,14 @@ export class ChapterFlow {
                 || performance.now() - this.#upIntentAt < this.#options.resetMs))
         // A hidden hint drops its fill too: a stale "is-filling" would keep it on screen.
         const progress = visible ? Math.min(1, this.#amount / this.#threshold()) : 0
-        this.#hint.classList.toggle('is-active', visible)
+        const bookEnd = !visible && this.#engine.atBookEnd()
+        this.#hint.classList.toggle('is-active', visible || bookEnd)
         this.#hint.classList.toggle('is-filling', progress > 0)
         this.#hint.style.setProperty('--progress', String(progress))
+        if (bookEnd) {
+            this.#hint.dataset.dir = 'end'
+            this.#label.textContent = 'Last chapter'
+        }
         if (!visible) return
         this.#hint.dataset.dir = edge > 0 ? 'next' : 'prev'
         this.#label.textContent = edge > 0

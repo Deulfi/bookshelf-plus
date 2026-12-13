@@ -1,6 +1,6 @@
 {
-  "name": "Bookshelf",
-  "short_name": "Bookshelf",
+  "name": "Bookshelf+",
+  "short_name": "Bookshelf+",
   "description": "Your self-hosted e-book library and reader.",
   "id": "/",
   "start_url": "/",

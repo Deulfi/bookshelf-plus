@@ -341,6 +341,12 @@ export class Engine extends EventTarget {
         return false
     }
 
+    /** Whether the last screen of the whole book is showing, in scroll and page mode. */
+    atBookEnd() {
+        if (!this.location || this.hasSection(1)) return false
+        return this.scrolled ? this.edges().atEnd : this.sectionPosition().sectionFraction >= 1
+    }
+
     next(distance) { return this.view.next(distance) }
     prev(distance) { return this.view.prev(distance) }
     // chapter buttons (chapter auto-advance reads on with next() / prev()); the fixed-layout

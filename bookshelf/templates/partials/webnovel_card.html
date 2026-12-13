@@ -1,3 +1,4 @@
+{%- macro updated() %}<time datetime="{{ item.updated_at|isotime }}" title="{{ item.updated_at|isotime }}">{{ item.updated_at|timeago }}</time>{% endmacro -%}
 {#- A running card polls its status: once as soon as the tab loads (poll_now, set by the page
     only, so a card returned by the poll does not poll again at once), then every 10 seconds. -#}
 <article class="card webnovel-item" id="webnovel-{{ item.id }}"{% if item.state == 'running' %} hx-post="/webnovels/{{ item.id }}/status" hx-trigger="{{ 'load, ' if poll_now }}every 10s" hx-target="this" hx-swap="outerHTML"{% endif %}>
@@ -5,13 +6,13 @@
     {% if item.book_id %}<a class="link" href="/books/{{ item.book_id }}">{{ item.title }}</a>{% else %}{{ item.title }}{% endif %}
   </h2>
   <p class="muted small">
-    {% if item.state == 'running' %}{{ icon('sync', 14) }} Working
-    {%- elif item.state == 'ready' %}{{ icon('check', 14) }} Ready
-    {%- elif item.state == 'canceled' %}{{ icon('x', 14) }} Canceled
-    {%- else %}{{ icon('x', 14) }} Failed{% endif %}
-    {%- if item.state != 'running' %} <time datetime="{{ item.updated_at|isotime }}" title="{{ item.updated_at|isotime }}">{{ item.updated_at|timeago }}</time>{% endif %} · <a class="link mono" href="{{ item.source_url }}" target="_blank" rel="noopener noreferrer">{{ item.source_url }}</a>
+    {% if item.state == 'running' %}{{ icon('sync', 14) }} Working ·
+    {% elif item.state == 'canceled' %}{{ icon('x', 14) }} Canceled {{ updated() }} ·
+    {% elif item.state == 'failed' %}{{ icon('x', 14) }} Failed {{ updated() }} ·
+    {% endif %}<a class="link mono" href="{{ item.source_url }}" target="_blank" rel="noopener noreferrer">{{ item.source_url }}</a>
   </p>
-  {% if item.message %}<p class="small no-margin">{{ item.message }}</p>{% endif %}
+  {% if item.state == 'ready' %}<p class="small no-margin"><span class="muted">{{ updated() }}{{ ' ·' if item.message }}</span> {{ item.message or '' }}</p>
+  {% elif item.message %}<p class="small no-margin">{{ item.message }}</p>{% endif %}
   {% if item.log %}
   <details class="webnovel-log">
     <summary class="muted small">Log</summary>

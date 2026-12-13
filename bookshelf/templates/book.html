@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% from "_macros.html" import cover, alert %}
-{% block title %}{{ book.title }} · Bookshelf{% endblock %}
+{% block title %}{{ book.title }} · Bookshelf+{% endblock %}
 {% block content %}
 <a class="back-link" href="/">{{ icon('arrow-left', 18) }} Library</a>
 {{ alert(error) }}
@@ -188,7 +188,7 @@
       <button type="button" class="icon-btn" data-dialog-close aria-label="Close">{{ icon('x') }}</button>
     </header>
     {{ alert(link_error) }}
-    <p class="muted small">Link this book to its page on a web-novel source. Bookshelf fetches the current version from lncrawl and can then update it with new chapters. This book's file is replaced with the fetched EPUB (the reading position carries over); if they match, nothing changes.</p>
+    <p class="muted small">Link this book to its page on a web-novel source. Bookshelf+ fetches the current version from lncrawl and can then update it with new chapters. This book's file is replaced with the fetched EPUB (the reading position carries over); if they match, nothing changes.</p>
     <div class="field">
       <label for="link-url">Novel URL</label>
       <input class="input" id="link-url" name="url" type="url" inputmode="url" placeholder="https://…" required>

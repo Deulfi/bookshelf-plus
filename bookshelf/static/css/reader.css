@@ -224,6 +224,9 @@ button.rb-tick { cursor: pointer; }
 .chapter-hint.is-active { opacity: 1; transform: translate(-50%, 0); }
 .chapter-hint.is-active { pointer-events: auto; cursor: pointer; }
 .chapter-hint.is-active:hover { opacity: 1; color: var(--reader-fg); border-color: var(--reader-accent); }
+/* the end of the book: only a message, taps go through to the page */
+.chapter-hint.is-active[data-dir="end"] { pointer-events: none; }
+.chapter-hint[data-dir="end"] .ch-meter { display: none; }
 .chapter-hint.is-demo { pointer-events: none; z-index: 70; bottom: 14px; top: auto; }
 .chapter-hint.is-active.is-filling { opacity: 1; color: var(--reader-fg); }
 /* stay clear of the bars while they are shown */

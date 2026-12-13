@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% from "_macros.html" import cover %}
-{% block title %}Statistics · Bookshelf{% endblock %}
+{% block title %}Statistics · Bookshelf+{% endblock %}
 {% block content %}
 <div class="page-head">
   <h1 class="page-title">Reading statistics</h1>
@@ -89,9 +89,9 @@
 {% else %}
 <section class="card stats-empty">
   <h2>{{ icon('chart', 18) }} No statistics yet</h2>
-  <p class="card-sub">Time you spend in the web reader is counted automatically. KOReader records how long you read each book too: sync its statistics to Bookshelf to add them here and on every book page.</p>
+  <p class="card-sub">Time you spend in the web reader is counted automatically. KOReader records how long you read each book too: sync its statistics to Bookshelf+ to add them here and on every book page.</p>
   <ol class="steps">
-    <li>In KOReader, open <strong>Cloud storage</strong> and add a <strong>WebDAV</strong> server with the address <code class="mono">{{ webdav_url }}</code> and your Bookshelf username and password.</li>
+    <li>In KOReader, open <strong>Cloud storage</strong> and add a <strong>WebDAV</strong> server with the address <code class="mono">{{ webdav_url }}</code> and your Bookshelf+ username and password.</li>
     <li>Open <strong>Reading statistics → Settings → Cloud sync</strong> and choose that server’s main folder.</li>
     <li>Run <strong>Synchronize now</strong>. Your statistics appear here after the first sync.</li>
   </ol>

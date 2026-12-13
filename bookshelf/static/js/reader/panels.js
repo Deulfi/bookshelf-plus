@@ -477,6 +477,8 @@ export function buildSettings(container, config, prefs, { onArrangeBars, onTapPr
             group.append(heading)
         }
         for (const control of section.controls ?? []) {
+            // browsers only offer the wake lock over HTTPS (or on localhost)
+            if (control.key === 'keepAwake' && !navigator.wakeLock) continue
             const factory = controls[control.type]
             if (!factory) {
                 console.warn('[reader] unknown control type', control.type)

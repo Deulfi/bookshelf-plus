@@ -1,4 +1,4 @@
-# Bookshelf
+# Bookshelf+
 
 A lean, self-hosted e-book library with **KOReader progress sync** and an **OPDS catalog**.
 Upload your books, read them on any KOReader device, and keep your reading position in sync.
@@ -13,7 +13,7 @@ Everything runs in one small Docker container with a single SQLite database.
 > full-featured library with audiobooks, annotations and Kobo sync, look at
 > [BookOrbit](https://github.com/bookorbit/bookorbit).
 
-![Bookshelf library view](docs/screenshots/library-light.png)
+![Bookshelf+ library view](docs/screenshots/library-light.png)
 
 <table>
   <tr>
@@ -42,15 +42,17 @@ Everything runs in one small Docker container with a single SQLite database.
   (ComicInfo) and PDF files. Other formats fall back to `Author - Title.ext` file names.
 - **Library folders.** Each book gets an Audiobookshelf-style folder
   (`Author/Series/Vol N - Title/`), or a layout of your own from a naming pattern with a live
-  preview; point Bookshelf at an existing library and a scan imports it.
+  preview; point Bookshelf+ at an existing library and a scan imports it.
 - **Series.** A *Series* switch shows each series as one stack of covers.
 - **New versions.** *Replace file* swaps in a newer file (such as a web novel with more chapters)
   and keeps the book's details, reading position, time and sessions.
 - **KOReader progress sync.** Built-in server compatible with KOReader's *Progress sync* plugin.
-  Your library shows reading progress, a *Continue reading* row and Reading/Unread/Finished filters.
+  Your library shows reading progress, a *Continue reading* row and
+  Unfinished/Reading/Unread/Finished filters.
 - **Read in the browser.** Built-in reader (foliate-js) with scroll or page mode, themes and font
   settings. It continues where KOReader or Readest stopped, and the other way round.
-- **Offline reading.** Installed as an app (PWA, needs HTTPS), Bookshelf keeps the last five books
+  *Keep the screen on while reading* is in its settings (needs HTTPS).
+- **Offline reading.** Installed as an app (PWA, needs HTTPS), Bookshelf+ keeps the last five books
   you opened and those marked with *Send to reader* on the device, up to 1 GB. When your server
   can't be reached, the app opens the book you read last; reading time and position sync later.
   Signing out removes the saved books.
@@ -69,7 +71,7 @@ Supported formats: EPUB, PDF, MOBI, AZW3, FB2, CBZ, CBR, DJVU, TXT, RTF, HTML, D
 
 ## Quick start (Docker)
 
-Bookshelf is published as `ghcr.io/deulfi/bookshelf` (amd64 and arm64). In an empty folder:
+Bookshelf+ is published as `ghcr.io/deulfi/bookshelf` (amd64 and arm64). In an empty folder:
 
 ```bash
 curl -O https://raw.githubusercontent.com/Deulfi/Bookshelf/main/docker-compose.yml
@@ -82,7 +84,7 @@ settings in `.env`; `docker-compose.yml` never needs local changes.
 
 To update, run `docker compose pull && docker compose up -d`. `:latest` is the newest release; pin
 a version with `image: ghcr.io/deulfi/bookshelf:0.4` (or `:0.4.8`). Before an update changes the database,
-Bookshelf copies it to `/data/backups/`.
+Bookshelf+ copies it to `/data/backups/`.
 
 Data (database, books, covers) lives in the `bookshelf-data` volume, mounted at `/data`. For a bind
 mount instead, make sure the directory is writable by UID 1000.
@@ -148,10 +150,10 @@ it later. See the [wiki](https://github.com/Deulfi/Bookshelf/wiki/Web-novels) fo
   sign-on) signs people in and sends the signed-in user's name in `BOOKSHELF_AUTH_HEADER`
   (default `Remote-User`) on each request. Accounts are created on first visit and matched to that
   name afterwards. Set `BOOKSHELF_AUTH_PROXIES` to the proxy's address so nobody else can send the
-  header. To install Bookshelf as an app (PWA), the browser fetches `/manifest.webmanifest`,
-  `/sw.js` and the icons under `/static/icons/` on its own. Bookshelf asks for the manifest with
+  header. To install Bookshelf+ as an app (PWA), the browser fetches `/manifest.webmanifest`,
+  `/sw.js` and the icons under `/static/icons/` on its own. Bookshelf+ asks for the manifest with
   your cookies, but if the app still won't install, let these paths past the proxy's login
-  (Bookshelf serves them without one anyway).
+  (Bookshelf+ serves them without one anyway).
 
 KOReader sync, OPDS and WebDAV always sign in with a username and password; in `none` and `header`
 mode set it under *Settings → Device password*. See the
@@ -184,10 +186,10 @@ docker exec -it bookshelf python -m bookshelf set-password alice
 
 ## Connecting KOReader
 
-The *Settings* page in Bookshelf shows the exact addresses to use.
+The *Settings* page in Bookshelf+ shows the exact addresses to use.
 
 **Progress sync.** Open a book, then go to *Tools → Progress sync → Custom sync server* and enter
-your Bookshelf address (for example `http://192.168.1.10:8080`). Choose *Login* with your Bookshelf
+your Bookshelf+ address (for example `http://192.168.1.10:8080`). Choose *Login* with your Bookshelf+
 username and password, and keep the default document matching (*Binary*).
 
 **Readest.** Apps that support KOReader's progress sync use the same address and login (in Readest,
@@ -195,7 +197,7 @@ username and password, and keep the default document matching (*Binary*).
 integration; see the [wiki](https://github.com/Deulfi/Bookshelf/wiki/Readest-and-BookOrbit).
 
 **OPDS catalog.** In the file browser, open *Search → OPDS catalog*, tap **+** and add
-`http://<your-server>:8080/opds` with your Bookshelf username and password.
+`http://<your-server>:8080/opds` with your Bookshelf+ username and password.
 
 **Books on your e-reader (OPDS sync).** KOReader can download new books from a catalog into a
 folder automatically. Add a second OPDS catalog with one of these addresses and enable
@@ -209,21 +211,21 @@ folder automatically. Add a second OPDS catalog with one of these addresses and 
 
 Choose a sync folder in KOReader's OPDS menu and run *Sync*. KOReader downloads the books added
 since the last sync (at most 50 per run by default; raise the limit or use *Force sync* for a large
-first sync). Books removed in Bookshelf are not deleted from the device.
+first sync). Books removed in Bookshelf+ are not deleted from the device.
 
 **Reading statistics.** KOReader keeps its statistics on the device and syncs them through a cloud
-storage server. Bookshelf provides one at `/webdav`:
+storage server. Bookshelf+ provides one at `/webdav`:
 
 1. In the file browser, open *Cloud storage*, tap **+** and add a *WebDAV* server with the address
-   `http://<your-server>:8080/webdav` and your Bookshelf username and password.
+   `http://<your-server>:8080/webdav` and your Bookshelf+ username and password.
 2. Open a book, go to *Tools → Reading statistics → Settings → Cloud sync*, choose that server and
    its main folder, then run *Synchronize now*.
 
-Do this on every device. KOReader merges the statistics of all devices; Bookshelf reads the synced
+Do this on every device. KOReader merges the statistics of all devices; Bookshelf+ reads the synced
 `statistics.sqlite3` and adds the time spent in the web reader. Menu names can differ slightly
 between KOReader versions.
 
-> Run Bookshelf behind a reverse proxy with HTTPS if you want to reach it from outside your
+> Run Bookshelf+ behind a reverse proxy with HTTPS if you want to reach it from outside your
 > home network. KOReader and OPDS clients send your credentials with every request.
 
 ## Web reader
@@ -274,7 +276,7 @@ FastAPI · SQLAlchemy + Alembic · SQLite · Jinja2 · htmx · foliate-js · pla
 - [Readest](https://github.com/readest/readest), whose way of storing positions on a KOReader sync
   server the web reader follows, and whose sync conflict prompt inspired the one here.
 - [KOReader](https://github.com/koreader/koreader) and its
-  [sync server](https://github.com/koreader/koreader-sync-server), whose protocol Bookshelf implements.
+  [sync server](https://github.com/koreader/koreader-sync-server), whose protocol Bookshelf+ implements.
 - [htmx](https://htmx.org) (BSD Zero Clause License), bundled in `bookshelf/static/js/`.
 
 ## License

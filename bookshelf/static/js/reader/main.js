@@ -23,7 +23,7 @@ if (!book) {
     await new Promise(() => {}) // leaving the page
 }
 if (boot.offline) {
-    document.title = `${book.title} · Bookshelf`
+    document.title = `${book.title} · Bookshelf+`
     history.replaceState(history.state, '', location.pathname) // a reload tries the server again
 }
 const { config } = boot
@@ -62,6 +62,7 @@ prefs.addEventListener('change', ({ detail }) => {
     if (detail.keys.includes('flow') && prefs.get('flow') === 'paginated')
         showTapPattern(prefs.get('tapPattern'), 3000)
     if (detail.keys.includes('autoAdvance')) chapterFlow?.setEnabled(prefs.get('autoAdvance', true))
+    updateWakeLock()
 })
 onSystemThemeChange(() => {
     if (prefs.get('theme') === 'auto') applyAppearance()
@@ -231,6 +232,25 @@ document.getElementById('reader').addEventListener('click', e => {
     if (e.target.closest('foliate-view') || e.target === e.currentTarget) onBookClick(e, null)
 })
 document.addEventListener('keydown', onKey)
+
+// ---------- keep the screen on ----------
+
+// The browser drops the lock whenever the page is hidden, so it is requested again on return.
+// Queued, so switching quickly can't leave a lock behind that nothing releases.
+let wakeLock = null
+let wakeQueue = Promise.resolve()
+function updateWakeLock() {
+    wakeQueue = wakeQueue.then(async () => {
+        if (!prefs.get('keepAwake')) {
+            await wakeLock?.release()
+            wakeLock = null
+        } else if (document.visibilityState === 'visible' && (!wakeLock || wakeLock.released)) {
+            wakeLock = await navigator.wakeLock?.request('screen')
+        }
+    }).catch(error => console.warn('[reader] could not keep the screen on', error))
+}
+updateWakeLock()
+document.addEventListener('visibilitychange', updateWakeLock)
 
 // ---------- start reading ----------
 

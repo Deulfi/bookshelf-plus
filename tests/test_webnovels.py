@@ -366,6 +366,8 @@ def test_the_card_links_the_source_and_dates_the_log(configured_client: TestClie
     rid = _import_one(configured_client, make_epub(series=None))
     page = configured_client.get("/webnovels").text
     assert f'href="{URL}" target="_blank" rel="noopener noreferrer"' in page
+    # the time of the last check stands before its result
+    assert re.search(r"just now</time> ·</span> Imported the EPUB\.", page)
     with configured_client.app.state.sessionmaker() as db:
         first_line = db.get(WebnovelImport, rid).log.splitlines()[0]
     assert re.match(r"\d{4}-\d\d-\d\d \d\d:\d\d Queued the crawl\.", first_line)

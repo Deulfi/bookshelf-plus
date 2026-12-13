@@ -4,12 +4,12 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#ffffff">
-  <title>{{ book.title ~ ' · ' if book }}Bookshelf</title>
+  <title>{{ book.title ~ ' · ' if book }}Bookshelf+</title>
   <link rel="icon" href="{{ static('favicon.svg') }}" type="image/svg+xml">
   <link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials">
   <link rel="apple-touch-icon" href="{{ static('icons/apple-touch-icon.png') }}">
   <meta name="apple-mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-title" content="Bookshelf">
+  <meta name="apple-mobile-web-app-title" content="Bookshelf+">
   <link rel="stylesheet" href="{{ static('css/app.css') }}">
   <link rel="stylesheet" href="{{ static('css/reader.css') }}">
   <script type="importmap" nonce="{{ nonce }}">{{ reader_import_map()|tojson }}</script>

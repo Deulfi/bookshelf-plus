@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% from "_macros.html" import alert %}
-{% block title %}Web novels · Bookshelf{% endblock %}
+{% block title %}Web novels · Bookshelf+{% endblock %}
 {% block content %}
 <div class="page-head">
   <h1 class="page-title">Web novels</h1>
@@ -10,7 +10,7 @@
 {% if not configured %}
 <section class="card">
   <h2>{{ icon('download', 18) }} Not set up yet</h2>
-  <p class="card-sub">Point Bookshelf at an <a class="link" href="https://github.com/lncrawl/lightnovel-crawler">lncrawl</a> server to fetch web novels. Set <code class="mono">BOOKSHELF_LNCRAWL_URL</code>, <code class="mono">BOOKSHELF_LNCRAWL_USERNAME</code> and <code class="mono">BOOKSHELF_LNCRAWL_PASSWORD</code> (see the README) and restart.</p>
+  <p class="card-sub">Point Bookshelf+ at an <a class="link" href="https://github.com/lncrawl/lightnovel-crawler">lncrawl</a> server to fetch web novels. Set <code class="mono">BOOKSHELF_LNCRAWL_URL</code>, <code class="mono">BOOKSHELF_LNCRAWL_USERNAME</code> and <code class="mono">BOOKSHELF_LNCRAWL_PASSWORD</code> (see the README) and restart.</p>
 </section>
 {% else %}
 <section class="card">

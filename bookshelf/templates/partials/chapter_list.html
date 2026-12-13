@@ -1,4 +1,4 @@
-{# Chapters to pick from in the book page's progress dialog, numbered as Bookshelf counts them. #}
+{# Chapters to pick from in the book page's progress dialog, numbered as Bookshelf+ counts them. #}
 {% for title in titles %}
 <li><button type="button" data-chapter="{{ loop.index }}"><span>{{ title or 'Chapter ' ~ loop.index }}</span><span class="muted">{{ loop.index|thousands }}</span></button></li>
 {% endfor %}

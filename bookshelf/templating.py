@@ -19,7 +19,13 @@ from .icons import icon
 
 TEMPLATES_DIR = Path(__file__).parent / "templates"
 
-STATUS_LABELS = {"all": "All", "reading": "Reading", "unread": "Unread", "finished": "Finished"}
+STATUS_LABELS = {
+    "all": "All",
+    "unfinished": "Unfinished",
+    "reading": "Reading",
+    "unread": "Unread",
+    "finished": "Finished",
+}
 SORT_LABELS = {
     "recent": "Recently added",
     "title": "Title",

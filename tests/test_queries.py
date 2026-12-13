@@ -122,6 +122,7 @@ def test_status_filters_counts_and_shelf(admin_client: TestClient) -> None:
     assert "All <small>4</small>" in page.text
     assert "Reading <small>2</small>" in page.text
     assert "Finished <small>1</small>" in page.text
+    assert "Unfinished <small>3</small>" in page.text
     assert "Unread <small>1</small>" in page.text
 
     assert card_titles(admin_client.get("/?status=reading&sort=last_read").text) == [
@@ -130,6 +131,8 @@ def test_status_filters_counts_and_shelf(admin_client: TestClient) -> None:
     ]
     assert card_titles(admin_client.get("/?status=finished").text) == ["Finished"]
     assert card_titles(admin_client.get("/?status=unread").text) == ["Unread"]
+    unfinished = card_titles(admin_client.get("/?status=unfinished").text)
+    assert sorted(unfinished) == ["ByName", "Reading", "Unread"]
 
     book_page = admin_client.get("/books/4")
     assert "50%" in book_page.text

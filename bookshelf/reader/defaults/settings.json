@@ -117,6 +117,12 @@
           "showWhen": { "flow": "scrolled" }
         },
         {
+          "key": "keepAwake",
+          "type": "toggle",
+          "label": "Keep the screen on while reading",
+          "default": false
+        },
+        {
           "key": "maxWidth",
           "type": "range",
           "label": "Text width",

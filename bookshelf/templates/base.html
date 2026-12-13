@@ -6,12 +6,12 @@
   <meta name="color-scheme" content="light dark">
   <meta name="theme-color" content="#f6f5f1" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#151513" media="(prefers-color-scheme: dark)">
-  <title>{% block title %}Bookshelf{% endblock %}</title>
+  <title>{% block title %}Bookshelf+{% endblock %}</title>
   <link rel="icon" href="{{ static('favicon.svg') }}" type="image/svg+xml">
   <link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials">
   <link rel="apple-touch-icon" href="{{ static('icons/apple-touch-icon.png') }}">
   <meta name="apple-mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-title" content="Bookshelf">
+  <meta name="apple-mobile-web-app-title" content="Bookshelf+">
   <link rel="stylesheet" href="{{ static('css/app.css') }}">
   <script src="{{ static('js/htmx.min.js') }}" defer></script>
   <script src="{{ static('js/app.js') }}" defer></script>
@@ -24,7 +24,7 @@
   {% if user %}
   <header class="topbar">
     <div class="topbar-inner">
-      <a class="brand" href="/">{{ icon('book', 22) }}<span>Bookshelf</span></a>
+      <a class="brand" href="/">{{ icon('book', 22) }}<span>Bookshelf+</span></a>
       <nav class="nav" aria-label="Main">
         <a href="/" class="{{ 'active' if nav == 'library' }}" title="Library">{{ icon('catalog') }}<span>Library</span></a>
         {% if request.app.state.settings.lncrawl_url %}

@@ -107,6 +107,8 @@ scripts/dev_seed.py  demo data for local development
   through `js/reader/unsynced.js`, keyed by user: people share browsers.
 - **Forms.** Return status 422 and re-render the page with an `error` when validation fails.
   Use POST, then redirect (303) when the action succeeded.
+- **Name.** Users see "Bookshelf+". The repo, package, image and `BOOKSHELF_*` variables stay
+  `bookshelf`, and so do the HTTP Basic realm and `MANUAL_DEVICE` (devices and the database know them).
 - **Style.** Python 3.12+, type hints, `from __future__ import annotations`, ruff (line length 100).
 
 ## Compatibility contracts (do not break)
