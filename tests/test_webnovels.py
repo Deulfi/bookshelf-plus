@@ -6,6 +6,7 @@ state machine, the real EPUB ingest (import_book / replace_file) and the templat
 
 from __future__ import annotations
 
+import errno
 import re
 from pathlib import Path
 
@@ -776,3 +777,55 @@ def test_the_book_page_follows_its_fetch(configured_client: TestClient) -> None:
     buttons = configured_client.post(status, data={"view": "book"}).text
     assert "Check for new chapters" in buttons and "No new chapters (3 chapters)." in buttons
     assert "hx-post" not in buttons
+
+
+def test_a_disk_error_fails_the_import_instead_of_downloading_for_ever(
+    configured_client: TestClient,
+) -> None:
+    downloads: list[Path] = []
+
+    class FullDisk(FakeClient):
+        def download_epub(self, artifact: Artifact, dest: Path) -> Path:
+            downloads.append(dest)
+            raise OSError(errno.ENOSPC, "No space left on device")
+
+    jobs = {"job-fetch": _done("job-fetch", novel_id="nv1"), "job-render": _done("job-render")}
+    _use(configured_client, FullDisk(make_epub(), jobs))
+    configured_client.post("/webnovels", data={"url": URL})
+    with configured_client.app.state.sessionmaker() as db:
+        rid = db.scalar(select(WebnovelImport.id))
+    for _ in range(4):
+        assert configured_client.post(f"/webnovels/{rid}/status").status_code == 200
+    with configured_client.app.state.sessionmaker() as db:
+        record = db.get(WebnovelImport, rid)
+        assert record.state == "failed" and "No space left on device" in record.message
+    assert len(downloads) == 1
+
+
+def test_a_refresh_that_cannot_be_saved_fails(
+    configured_client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rid = _import_one(configured_client, make_chapter_epub("Serial", chapters=3))
+    app = configured_client.app
+
+    def full_disk(*args, **kwargs):
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(app.state.storage, "replace_book_file", full_disk)
+    fake = FakeClient(make_chapter_epub("Serial", chapters=6), {"job-latest": _done("job-latest")})
+    _use(configured_client, fake)
+    with app.state.sessionmaker() as db:
+        app.state.webnovels.refresh(db, db.get(WebnovelImport, rid), _not_now)
+    record = _advance_to_done(configured_client, rid)
+    assert record.state == "failed" and "No space left on device" in record.message
+
+
+def test_a_long_server_error_keeps_the_end_of_the_log() -> None:
+    record = WebnovelImport(log="")
+    traceback = "".join(f"frame {i}: {'x' * 100}\n" for i in range(80)) + "TimeoutError: cause"
+    webnovels._log(record, "The web-novel server reported an error.", detail=traceback)
+    webnovels._log(record, "Trying again.")
+    lines = record.log.splitlines()
+    assert len(record.log) <= 6000
+    assert lines[-2] == "TimeoutError: cause" and lines[-1].endswith("Trying again.")
+    assert re.fullmatch(r"frame \d+: x{100}", lines[0])  # not cut in half

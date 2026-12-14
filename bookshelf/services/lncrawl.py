@@ -38,6 +38,16 @@ class WebnovelNoAnswer(WebnovelUnavailable):
     """lncrawl got the request but did not answer in time; it may still act on it."""
 
 
+def _status_error(status: int, message: str) -> WebnovelError:
+    """The error for an HTTP error status. A proxy answers 502 or 503 while lncrawl restarts;
+    with 504 the request may have arrived."""
+    if status in (502, 503):
+        return WebnovelUnavailable(message)
+    if status == 504:
+        return WebnovelNoAnswer(message)
+    return WebnovelError(message)
+
+
 class JobStatus(IntEnum):
     PENDING = 0
     RUNNING = 1
@@ -193,8 +203,9 @@ class WebnovelClient:
         except ValueError as exc:  # not JSON
             raise WebnovelError("The web-novel server sent an unexpected reply.") from exc
         except httpx.HTTPStatusError as exc:
-            raise WebnovelError(
-                f"The web-novel server rejected the request ({exc.response.status_code})."
+            status = exc.response.status_code
+            raise _status_error(
+                status, f"The web-novel server rejected the request ({status})."
             ) from exc
         except httpx.ReadTimeout as exc:
             raise WebnovelNoAnswer("The web-novel server did not answer in time.") from exc
@@ -260,8 +271,9 @@ class WebnovelClient:
         except ValueError as exc:  # not JSON
             raise WebnovelError("The web-novel server sent an unexpected reply.") from exc
         except httpx.HTTPStatusError as exc:
-            raise WebnovelError(
-                f"The web-novel server rejected the sign-in ({exc.response.status_code})."
+            status = exc.response.status_code
+            raise _status_error(
+                status, f"The web-novel server rejected the sign-in ({status})."
             ) from exc
         except httpx.HTTPError as exc:
             raise WebnovelUnavailable(f"Could not sign in to the web-novel server: {exc}.") from exc
@@ -304,8 +316,9 @@ class WebnovelClient:
             raise
         except httpx.HTTPStatusError as exc:
             dest.unlink(missing_ok=True)
-            raise WebnovelError(
-                f"The web-novel server rejected the download ({exc.response.status_code})."
+            status = exc.response.status_code
+            raise _status_error(
+                status, f"The web-novel server rejected the download ({status})."
             ) from exc
         except httpx.HTTPError as exc:
             dest.unlink(missing_ok=True)

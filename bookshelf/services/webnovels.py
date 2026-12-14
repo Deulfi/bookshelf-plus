@@ -297,6 +297,10 @@ class WebnovelImports:
         except WebnovelError as exc:
             if _still_running(db, record):
                 _fail(db, record, str(exc))
+        except OSError as error:  # retrying would download the EPUB again with every poll
+            if _still_running(db, record):
+                reason = error.strerror or error
+                _fail(db, record, f"The server could not save the EPUB: {reason}.")
         return record
 
     def _ingest(
@@ -366,6 +370,9 @@ class WebnovelImports:
             library.replace_file(
                 db, self._storage, book, filename, handle, max_bytes=self._max_bytes
             )
+        except library.FileError as exc:
+            _fail(db, record, str(exc))
+            return
         except library.LibraryError as exc:
             # The fresh EPUB may be identical (no new chapters): not a failure.
             _finish(db, record, str(exc))
@@ -481,4 +488,10 @@ def _log(record: WebnovelImport, message: str, detail: str = "") -> None:
     lines = record.log.splitlines() if record.log else []
     lines.append(f"{stamp} {message}")
     lines.extend(line for line in detail.splitlines() if line.strip())
-    record.log = "\n".join(lines[-_LOG_LINES:])[:_LOG_CHARS]
+    text = "\n".join(lines[-_LOG_LINES:])
+    if len(text) > _LOG_CHARS:  # keep the newest: a long error names its cause at the end
+        kept = text[-_LOG_CHARS:]
+        if text[-_LOG_CHARS - 1] != "\n":  # the first line was cut in half
+            kept = kept.partition("\n")[2] or kept
+        text = kept
+    record.log = text
