@@ -12,7 +12,7 @@ from pydantic import BaseModel, Field
 from ..deps import DB, AppStorage, CurrentUser
 from ..formats import READABLE_FORMATS
 from ..icons import reader_icons
-from ..models import Book, ReadingProgress, User
+from ..models import ReadingProgress, User
 from ..services import library, offline, reader_config, reading, tap_patterns
 from ..services.library import BookEntry
 from ..storage import Storage
@@ -28,8 +28,9 @@ def _entry_or_404(db: DB, user: User, book_id: int) -> BookEntry:
     return entry
 
 
-def _reader_book(book: Book) -> dict[str, Any]:
+def _reader_book(entry: BookEntry) -> dict[str, Any]:
     """What the reader needs to know about a book (also kept by the app for offline reading)."""
+    book = entry.book
     return {
         "id": book.id,
         "document": book.partial_md5,
@@ -40,6 +41,7 @@ def _reader_book(book: Book) -> dict[str, Any]:
         "exitUrl": f"/books/{book.id}",
         "format": book.format,
         "positionUrl": f"/api/books/{book.id}/position",
+        "position": _position(entry.progress),
     }
 
 
@@ -61,7 +63,8 @@ def _bootstrap(db: DB, storage: Storage, user: User) -> dict[str, Any]:
 def _render_reader(request: Request, **context: object) -> Response:
     """The reader page. Book pages are frames of our own origin that inherit its policy: only
     the page's own scripts (which carry the nonce) and what those import may run, so a script
-    in a book can't act as the signed-in user. 'self' is for browsers without strict-dynamic."""
+    in a book can't act as the signed-in user. 'self' is for browsers without strict-dynamic.
+    Not stored: the page has the reading position, and a restored tab must not show an old one."""
     nonce = secrets.token_urlsafe(16)
     policy = (
         f"script-src 'nonce-{nonce}' 'strict-dynamic' 'self'; worker-src 'self'; object-src 'none'"
@@ -69,7 +72,7 @@ def _render_reader(request: Request, **context: object) -> Response:
     return render(
         request,
         "read.html",
-        headers={"Content-Security-Policy": policy},
+        headers={"Content-Security-Policy": policy, "Cache-Control": "no-store"},
         nonce=nonce,
         reader_icons=reader_icons(),
         **context,
@@ -94,7 +97,7 @@ def read_book(
     book = entry.book
     if book.format not in READABLE_FORMATS:
         raise HTTPException(status_code=404, detail="This format can't be read in the browser.")
-    bootstrap = {"book": _reader_book(book), **_bootstrap(db, storage, user)}
+    bootstrap = {"book": _reader_book(entry), **_bootstrap(db, storage, user)}
     if at or fraction is not None:
         bootstrap["resume"] = {
             "progress": at[:4000],
@@ -109,7 +112,8 @@ def read_book(
 @router.get("/offline/read")
 def offline_reader(request: Request, db: DB, user: CurrentUser, storage: AppStorage) -> Response:
     """The reader page without a book. The service worker keeps it and shows it for
-    ``/read/<id>`` while the server can't be reached; the reader then opens its saved copy."""
+    ``/read/<id>`` while the server is slow or can't be reached; the reader then opens its saved
+    copy."""
     bootstrap = {"offline": True, **_bootstrap(db, storage, user)}
     return _render_reader(request, user=user, book=None, bootstrap=bootstrap)
 
@@ -123,7 +127,7 @@ def offline_page(request: Request, _user: CurrentUser) -> Response:
 def _offline_book(entry: BookEntry) -> dict[str, Any]:
     book = entry.book
     cover = f"/books/{book.id}/cover?v={timestamp(book.updated_at)}" if book.has_cover else None
-    return {**_reader_book(book), "cover": cover, "position": _position(entry.progress)}
+    return {**_reader_book(entry), "cover": cover}
 
 
 @router.get("/api/offline")
@@ -159,6 +163,7 @@ class LateReadingBody(BaseModel):
     ended: int = Field(gt=0)
     device: str = "Web reader"
     device_id: str = ""
+    time_only: bool = False
 
 
 class OfflineReadingBody(BaseModel):
@@ -194,6 +199,7 @@ class PositionBody(BaseModel):
     device_id: str = ""
     # Active reading time since the last successful update, for the reading statistics.
     seconds: float = Field(default=0, allow_inf_nan=False)
+    time_only: bool = False  # the position was reported before, see reading.add_reading
 
 
 def _position(record: ReadingProgress | None) -> dict[str, Any]:
@@ -211,8 +217,9 @@ def _position(record: ReadingProgress | None) -> dict[str, Any]:
 
 @router.get("/api/books/{book_id}/position")
 def get_position(db: DB, user: CurrentUser, book_id: int) -> JSONResponse:
-    """Saved reading position for the browser reader, if any."""
-    return JSONResponse(_position(_entry_or_404(db, user, book_id).progress))
+    """Saved reading position for the browser reader, if any, and the file it belongs to."""
+    entry = _entry_or_404(db, user, book_id)
+    return JSONResponse({**_position(entry.progress), "document": entry.book.partial_md5})
 
 
 @router.put("/api/books/{book_id}/position")
@@ -231,6 +238,7 @@ def put_position(body: PositionBody, db: DB, user: CurrentUser, book_id: int) ->
         seconds=body.seconds,
         device=body.device.strip() or "Web reader",
         device_id=body.device_id.strip(),
+        time_only=body.time_only,
     )
     return JSONResponse(_position(record))
 

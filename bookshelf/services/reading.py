@@ -22,10 +22,24 @@ def add_reading(
     seconds: float,
     device: str,
     device_id: str,
-) -> ReadingProgress:
+    time_only: bool = False,
+) -> ReadingProgress | None:
     """Reading that just happened: it becomes the book's position, and its time continues from
-    the position before it."""
+    the position before it. ``time_only``: this position was reported before. The book's position
+    stays as it is then, because another device may have read on since."""
     book, before = entry.book, entry.progress
+    if time_only:
+        reading_log.add_time(
+            db,
+            book.user_id,
+            book.partial_md5,
+            seconds,
+            fraction=min(max(fraction, 0.0), 1.0),
+            device=device,
+            device_id=device_id,
+            position=position,
+        )
+        return before
     # Saving changes the record ``before`` is.
     previous = (before.percentage, before.progress) if before is not None else (None, "")
     record = progress.save_book_progress(
@@ -61,6 +75,7 @@ class LateReading:
     ended: int  # unix seconds, by the device's clock
     device: str
     device_id: str
+    time_only: bool  # see add_reading
 
 
 def add_late_reading(db: Session, storage: Storage, user: User, item: LateReading) -> bool:
@@ -101,7 +116,7 @@ def add_late_reading(db: Session, storage: Storage, user: User, item: LateReadin
             device_id=item.device_id,
             position=item.progress,
         )
-    if entry.progress is None or entry.progress.timestamp <= ended:
+    if not item.time_only and (entry.progress is None or entry.progress.timestamp <= ended):
         progress.save_book_progress(
             db,
             book,

@@ -99,7 +99,9 @@ def test_position_roundtrip(admin_client: TestClient) -> None:
 
     empty = admin_client.get(f"/api/books/{book_id}/position")
     assert empty.status_code == 200
-    assert empty.json() == {"progress": None, "cfi": None, "percentage": None}
+    [saved] = admin_client.get(f"/api/offline?opened={book_id}").json()["books"]
+    nowhere = {"progress": None, "cfi": None, "percentage": None}
+    assert empty.json() == {**nowhere, "document": saved["document"]}
 
     # older reader scripts send "cfi"
     cfi = "epubcfi(/6/2[para:1]{1})"

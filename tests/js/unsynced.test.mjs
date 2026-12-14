@@ -85,6 +85,25 @@ test('reading without a connection is sent later, for its own user only', async 
     assert.equal(position.local().synced, true)
 })
 
+test('a place is reported once, after that only the time spent there', async t => {
+    let now = Date.now()
+    t.mock.method(Date, 'now', () => now)
+    const position = open(1)
+    position.update(place(4))
+    await position.flush()
+    now += 3000
+    await position.leave()
+    assert.deepEqual(requests.map(r => [r.data.seconds, r.data.time_only]), [[0, false], [3, true]])
+
+    online = false
+    position.update(place(5))
+    await position.leave()
+    position.resume()
+    now += 3000
+    await position.leave()
+    assert.deepEqual(outbox().map(e => [e.item.seconds, e.item.time_only]), [[3, false]])
+})
+
 test('a tab does not add to an entry that another tab is sending', async () => {
     online = false
     const report = entry => unsynced.report({ user: 1, url: '/position', offline: true, item: entry, time: 1 })

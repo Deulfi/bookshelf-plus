@@ -15,8 +15,8 @@ import {
 } from './style.js'
 
 const boot = JSON.parse(document.getElementById('reader-bootstrap').textContent)
-// Without a connection the service worker shows this page without a book (boot.offline): the
-// book is then the copy saved on this device.
+// Without a connection, or when the server is slow, the service worker shows this page without a
+// book (boot.offline): the book is then the copy saved on this device.
 const book = boot.book ?? await savedBook(Number(location.pathname.split('/')[2]))
 if (!book) {
     location.replace('/offline')
@@ -24,6 +24,9 @@ if (!book) {
 }
 if (boot.offline) {
     document.title = `${book.title} · Bookshelf+`
+    const query = new URLSearchParams(location.search)
+    if (query.has('at') || query.has('fraction')) // like read_book in routers/reader.py
+        boot.resume = { progress: query.get('at') ?? '', percentage: Number(query.get('fraction')) || 0 }
     history.replaceState(history.state, '', location.pathname) // a reload tries the server again
 }
 const { config } = boot
@@ -38,6 +41,8 @@ const prefs = new Prefs({
     config, userId: boot.userId, serverPrefs: boot.prefs, url: boot.prefsUrl,
 })
 const position = new Position({ book, userId: boot.userId, offline: Boolean(boot.offline) })
+// The saved copy may not know the newest position: ask now, look at the answer once the book is open.
+const answer = boot.offline && !boot.resume ? position.remote() : null
 const panels = new Panels()
 
 const flush = () => Promise.all([position.leave(), prefs.flush()])
@@ -284,6 +289,7 @@ for (const attempt of attempts) {
     }
 }
 started = true
+if (answer) sync.late(answer) // before `begin`, so the place where it opened isn't sent yet
 position.begin()
 status.hidden = true
 keepOffline(book.id)

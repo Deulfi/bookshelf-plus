@@ -100,9 +100,11 @@ scripts/dev_seed.py  demo data for local development
   modules get the same through the import map (`reader_import_map`). Hashes are computed once
   per process, so restart the dev server after editing JS or CSS.
 - **Offline app.** `static/sw.js` keeps books for the installed app (PWA) and answers page loads
-  when the server is unreachable; `/offline/read` is the reader page without a book. Reading the
-  server missed waits in `js/reader/unsynced.js` and is posted with its own time. Re-sent items must
-  not count twice (`services/reading.py`), and no books may stay cached after `/logout`.
+  when the server is unreachable or, for a saved book, slow; `/offline/read` is the reader page
+  without a book. The book opens at the place known on the device, and nothing is sent until the
+  server has said whether another device read on (`Sync.late`). Reading the server missed waits in
+  `js/reader/unsynced.js` and is posted with its own time. Re-sent items must not count twice
+  (`services/reading.py`), and no books may stay cached after `/logout`.
 - **Browser storage.** A user's places, unsaved preferences and unsent reading are only accessed
   through `js/reader/unsynced.js`, keyed by user: people share browsers.
 - **Forms.** Return status 422 and re-render the page with an `error` when validation fails.
@@ -123,7 +125,8 @@ scripts/dev_seed.py  demo data for local development
   `md5(password)`, which is why passwords are stored as `bcrypt(md5(password))`.
 - **Shared position record**: the web reader writes the same `ReadingProgress` row as KOReader and
   Readest. EPUB positions must stay KOReader XPointers (`/body/DocFragment[n]/body/...`, see
-  `static/js/reader/xpointer.js`), and `percentage` stays a 0–1 fraction.
+  `static/js/reader/xpointer.js`), and `percentage` stays a 0–1 fraction. A report that only adds
+  reading time (`time_only`) must not change the position: another device may have read on.
 - **Two records per book**: KOReader can match by file name, so a book's position may be under
   `Book.partial_md5` or `Book.filename_md5`; the newer one counts. Starting from a book, use
   `BookEntry.progress` and the `*_book_progress` functions in `services/progress.py`, never one

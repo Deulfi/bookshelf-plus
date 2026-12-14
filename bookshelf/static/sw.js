@@ -6,7 +6,8 @@
  *   reader page without a book, and the list of saved books. Signing out deletes it.
  *
  * When the server can't be reached, page loads are answered from OFFLINE: starting the app
- * opens the book read last, /read/<id> opens a saved book, anything else shows the list.
+ * opens the book read last, /read/<id> opens a saved book, anything else shows the list. A saved
+ * book doesn't wait for a slow server either.
  *
  * Bump STATIC to retire old entries (e.g. after replacing unversioned icons). */
 const STATIC = "bookshelf-static-v2";
@@ -80,16 +81,19 @@ async function savedOrFetched(request) {
 async function page(request, url) {
   const { books } = await savedJSON(INDEX, { books: {} });
   if (!Object.keys(books).length) return fetch(request);
-  const bookId = url.pathname.match(/^\/read\/(\d+)$/)?.[1];
+  const book = books[url.pathname.match(/^\/read\/(\d+)$/)?.[1]];
   const reader = await saved(READER);
-  if (reader && books[bookId] && url.searchParams.has("offline")) return reader;
+  if (reader && book && url.searchParams.has("offline")) return reader;
 
-  // Away from home there may be a network but no way to the server: requests then hang.
+  // Away from home there may be a network but no way to the server: requests then hang. The
+  // server's page is better than a saved one (it has the newest settings and version of the
+  // book), so it gets a moment even if the book is here.
   const usuallyFast = url.pathname === "/" || /^\/(read|books)\/\d+$/.test(url.pathname);
+  const patience = reader && book && !book.outdated ? 1000 : usuallyFast ? 4000 : 10000;
   const network = fetch(request);
   const response = await Promise.race([
     network.catch(() => null),
-    new Promise((resolve) => setTimeout(resolve, usuallyFast ? 4000 : 10000, null)),
+    new Promise((resolve) => setTimeout(resolve, patience, null)),
   ]);
   if (response && !UNREACHABLE.includes(response.status)) return response;
 
@@ -98,7 +102,7 @@ async function page(request, url) {
     const last = await lastRead(books);
     if (last) return Response.redirect(`/read/${last}?offline=1`);
   }
-  if (reader && books[bookId]) return reader;
+  if (reader && book) return reader;
   return (await saved(LIST)) ?? network;
 }
 
@@ -168,6 +172,26 @@ async function updateBooks() {
     if (!(await saved(url))) await put(url, await get(source));
   };
 
+  // The index first: the rest can take long, and a book opened meanwhile should know where
+  // other devices are, and that there is a new version of it.
+  let bytes = 0;
+  const chosen = wanted.books.filter((book, i) => {
+    if (i > 0 && bytes + book.size > MAX_BYTES) return false;
+    bytes += book.size;
+    return true;
+  });
+  const books = {};
+  for (const book of chosen) {
+    // Until a new version is downloaded, the old one stays readable.
+    const old = before.books[book.id];
+    if (!old) continue;
+    const current = fileOf(old) === fileOf(book);
+    books[book.id] = current ? book : { ...old, position: book.position, outdated: true };
+  }
+  const writeIndex = () =>
+    put(INDEX, new Response(JSON.stringify({ user: wanted.user, books })));
+  await writeIndex();
+
   // The two pages, after everything they load.
   const keep = new Set([INDEX, OPENED, READER, LIST, ...wanted.fonts]);
   for (const url of [READER, LIST]) {
@@ -194,20 +218,6 @@ async function updateBooks() {
       .catch((error) => console.warn("[offline]", error));
   }
 
-  let bytes = 0;
-  const chosen = wanted.books.filter((book, i) => {
-    if (i > 0 && bytes + book.size > MAX_BYTES) return false;
-    bytes += book.size;
-    return true;
-  });
-  const books = {};
-  for (const book of chosen) {
-    // Until a new version is downloaded, the old one stays readable.
-    const old = before.books[book.id];
-    if (old) books[book.id] = fileOf(old) === fileOf(book) ? book : old;
-  }
-  const writeIndex = () =>
-    put(INDEX, new Response(JSON.stringify({ user: wanted.user, books })));
   const dropOthers = async () => {
     const used = [...chosen, ...Object.values(books)].flatMap((b) => [fileOf(b), b.cover]);
     const urls = new Set([...keep, ...used]);
@@ -217,7 +227,6 @@ async function updateBooks() {
       if (!urls.has(url.pathname + url.search)) await cache.delete(request);
     }
   };
-  await writeIndex();
   await dropOthers(); // makes room for the downloads
 
   for (const book of chosen) {

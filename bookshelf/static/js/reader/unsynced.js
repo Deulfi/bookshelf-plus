@@ -89,11 +89,11 @@ export async function report({ user, url, offline, item, time }) {
         return kept
     }
     try {
-        const { progress, fraction, seconds, device, device_id } = item
+        const { progress, fraction, seconds, device, device_id, time_only } = item
         const res = await fetch(url, {
             method: 'PUT',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ progress, fraction, seconds, device, device_id }),
+            body: JSON.stringify({ progress, fraction, seconds, device, device_id, time_only }),
             keepalive: true,
             signal: AbortSignal.timeout(REPORT_TIMEOUT),
         })
@@ -113,8 +113,14 @@ function add(user, item, time) {
         && last.item.document === item.document
         && item.ended - last.item.ended <= SESSION_GAP
         && hour(item.ended) === hour(last.item.ended)) {
-        const { start_progress, start_fraction, seconds } = last.item
-        last.item = { ...item, start_progress, start_fraction, seconds: seconds + item.seconds }
+        const { start_progress, start_fraction, seconds, time_only } = last.item
+        last.item = {
+            ...item,
+            start_progress,
+            start_fraction,
+            seconds: seconds + item.seconds,
+            time_only: time_only && item.time_only,
+        }
         last.time = time
         return store(entries)
     }

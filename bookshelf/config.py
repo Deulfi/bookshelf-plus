@@ -69,7 +69,7 @@ class Settings:
     # Seconds to wait for the lncrawl server; a busy lncrawl (mid-crawl) can be slow to answer.
     lncrawl_timeout: int = 60
     # Addresses whose X-Forwarded-For / -Proto headers are trusted (uvicorn's proxy handling):
-    # comma-separated IPs or networks, or "*". The image sets "*".
+    # comma-separated IPs or networks, or "*". The image sets the private networks.
     forwarded_allow_ips: str = "127.0.0.1"
 
     def __post_init__(self) -> None:

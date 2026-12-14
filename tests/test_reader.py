@@ -28,6 +28,22 @@ def login_as_bob(admin_client: TestClient) -> None:
     admin_client.post("/login", data={"username": "bob", "password": "bobpass1"})
 
 
+# ---------- the page ----------
+
+
+def test_the_page_brings_the_position(admin_client: TestClient) -> None:
+    """The reader doesn't ask for it again, so a slow server is only waited for once."""
+    book_id = upload(admin_client, "a.epub", make_chapter_epub("A", chapters=3)).json()["id"]
+    page = admin_client.get(f"/read/{book_id}")
+    assert bootstrap(page.text)["book"]["position"]["progress"] is None
+    body = {"progress": "/body/DocFragment[2]/body", "fraction": 0.4, "device": "</script>"}
+    admin_client.put(f"/api/books/{book_id}/position", json=body)
+    page = admin_client.get(f"/read/{book_id}")
+    position = bootstrap(page.text)["book"]["position"]
+    assert [position[key] for key in ("progress", "percentage", "device")] == list(body.values())
+    assert page.headers["cache-control"] == "no-store"  # a restored tab must not show an old one
+
+
 # ---------- merge rules ----------
 
 

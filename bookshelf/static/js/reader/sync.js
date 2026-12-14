@@ -23,6 +23,7 @@ export class Sync {
     #position
     #prefs
     #dialog
+    #answer = null // the server's record we wait for (a promise)
     #seen = 0 // newest remote timestamp (s) already dealt with
     #asking = false
 
@@ -40,10 +41,11 @@ export class Sync {
     }
 
     /** The position to open the book at (a CFI, an XPointer, { fraction } or null), and
-     *  whether this browser's position won a conflict and should be sent to the server. */
+     *  whether this browser's position won a conflict and should be sent to the server. That is
+     *  as far as this page knows; if it came from this device, see `late`. */
     async initial() {
         const local = this.#position.local()
-        const remote = await this.#position.remote()
+        const remote = this.#position.known
         this.#seen = remote?.timestamp ?? 0
         const decision = compare(local, remote, this.#position.device)
         if (decision === 'reset') {
@@ -52,22 +54,41 @@ export class Sync {
         }
         if (decision === 'local') return { target: local?.cfi ?? null }
         if (decision === 'remote') return { target: this.#target(remote), fallback: remote }
-        const choice = await this.#choose(local, remote)
+        const choice = await this.#choose(remote)
         if (choice === 'remote') return { target: this.#target(remote), fallback: remote }
         return { target: local.cfi, push: true }
+    }
+
+    /** The book is open, and `answer` (a promise, see Position.remote) tells whether another
+     *  device read on. Until that is settled, nothing read here is sent. */
+    async late(answer) {
+        if (!this.#answer) this.#position.hold()
+        this.#answer = answer
+        const remote = await answer
+        if (answer !== this.#answer) return // asked again since
+        this.#answer = null
+        let decision = compare(this.#position.before, remote, this.#position.device, this.#seen)
+        this.#seen = Math.max(this.#seen, remote?.timestamp ?? 0)
+        try {
+            if (decision === 'conflict') {
+                decision = await this.#choose(remote)
+                // sent again, so the other devices see it as the newest one
+                if (decision === 'local') this.#position.update(this.#engine.location)
+            }
+            if (decision === 'local') return
+            this.#position.clear() // what was read on from the old place doesn't count
+            if (decision === 'reset') await this.#engine.start(null)
+            else await this.go(remote)
+        } finally {
+            this.#position.release()
+        }
     }
 
     /** Look for a newer position from another device (when the tab is shown again). */
     async check() {
         if (this.#asking) return
-        const remote = await this.#position.remote()
-        const local = this.#position.local()
-        const decision = compare(local, remote, this.#position.device, this.#seen)
-        this.#seen = Math.max(this.#seen, remote?.timestamp ?? 0)
-        if (decision !== 'conflict') return
-        const choice = await this.#choose(local, remote)
-        if (choice === 'remote') await this.go(remote)
-        else this.#keepLocal()
+        // no record: the browser stores nothing, so there is nothing to compare
+        if (this.#answer || this.#position.local()) await this.late(this.#position.remote())
     }
 
     /** Open a remote record, falling back to its percentage if its position does not fit. */
@@ -76,15 +97,6 @@ export class Sync {
             await this.#engine.goToPosition(this.#target(remote))
         } catch {
             await this.#engine.goToPosition({ fraction: remote.percentage ?? 0 })
-        }
-    }
-
-    #keepLocal() {
-        // Send this browser's position so the other devices see it as the newest one.
-        const location = this.#engine.location
-        if (location) {
-            this.#position.update(location)
-            this.#position.flush()
         }
     }
 
@@ -101,7 +113,8 @@ export class Sync {
         return label ? `${label} · ${percent(fraction)}` : `About ${percent(fraction)}`
     }
 
-    async #choose(local, remote) {
+    async #choose(remote) {
+        const local = this.#position.local()
         if (this.#prefs.get('syncConflict', 'ask') === 'latest') return 'remote'
         const dialog = this.#dialog
         if (!dialog?.showModal) return 'remote'

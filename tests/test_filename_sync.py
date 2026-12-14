@@ -32,7 +32,7 @@ def test_the_web_reader_and_the_app_continue_there(admin_client: TestClient) -> 
     position = admin_client.get(f"/api/books/{book_id}/position").json()
     assert (position["progress"], position["percentage"]) == (POSITION, 0.4)
     [offline] = admin_client.get(f"/api/offline?opened={book_id}").json()["books"]
-    assert offline["position"] == position
+    assert {**offline["position"], "document": offline["document"]} == position
 
 
 def test_the_device_gets_what_was_read_in_the_web_reader(admin_client: TestClient) -> None:

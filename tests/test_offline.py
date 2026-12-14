@@ -94,6 +94,20 @@ def test_late_reading_does_not_replace_a_newer_position(admin_client: TestClient
     assert sorted(s.seconds for s in _rows(admin_client, ReadingSession)) == [60, 300]
 
 
+def test_time_alone_does_not_replace_a_newer_position(admin_client: TestClient) -> None:
+    """A reader that was left open is closed after another device read on."""
+    book = _setup(admin_client)
+    here = {"progress": "/body/DocFragment[1]/body/p[1]", "fraction": 0.4, "device_id": "phone"}
+    newer = {"progress": "/body/DocFragment[1]/body/p[2]", "fraction": 0.8, "device_id": "kobo"}
+    for body in ({**here, "seconds": 60}, newer, {**here, "seconds": 30, "time_only": True}):
+        assert admin_client.put(book["positionUrl"], json=body).status_code == 200
+    late = _item(book, int(time.time()), time_only=True)
+    assert _send(admin_client, book, late).json() == {"added": 1}
+    assert admin_client.get(book["positionUrl"]).json()["percentage"] == 0.8
+    [session] = _rows(admin_client, ReadingSession)
+    assert (session.seconds, session.start_fraction, session.end_fraction) == (90, 0.4, 0.4)
+
+
 def test_late_reading_of_a_replaced_or_different_book(admin_client: TestClient) -> None:
     book = _setup(admin_client)
     now = int(time.time())
