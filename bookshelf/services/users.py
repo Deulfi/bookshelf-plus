@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import re
 import secrets
 
@@ -12,6 +13,8 @@ from sqlalchemy.orm import Session
 from .. import security
 from ..models import Book, User
 from ..storage import Storage
+
+logger = logging.getLogger(__name__)
 
 USERNAME_PATTERN = re.compile(r"^[a-z0-9][a-z0-9._@-]{0,63}$")
 MIN_PASSWORD_LENGTH = 6
@@ -146,10 +149,18 @@ def delete_user(db: Session, storage: Storage, user: User) -> None:
     # books that point at missing files, in a shared ingest folder for everyone.)
     db.delete(user)
     db.commit()
+    # One file that can't be deleted must not keep the rest: the next new user gets the same id.
     for row in rows:
-        storage.delete_book_files(row)
+        try:
+            storage.delete_book_files(row)
+        except OSError as error:
+            logger.warning("Could not delete %s: %s", row.file_path, error)
     storage.delete_user_dir(user_id)
-    storage.user_reader_config(user_id, username).unlink(missing_ok=True)
+    config = storage.user_reader_config(user_id, username)
+    try:
+        config.unlink(missing_ok=True)
+    except OSError as error:
+        logger.warning("Could not delete %s: %s", config, error)
 
 
 def _validate_password(password: str) -> None:

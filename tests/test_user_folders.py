@@ -2,16 +2,19 @@
 
 from __future__ import annotations
 
+import errno
 import os
 import time
 from pathlib import Path
 
+import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import select
 
 from bookshelf.models import Book, User
 from bookshelf.services import library as library_service
 
-from .conftest import make_epub, upload
+from .conftest import ADMIN, make_epub, upload
 
 
 def _wait_for_scanner(client: TestClient) -> None:
@@ -190,3 +193,37 @@ def test_scan_ignore_setting_from_env(monkeypatch) -> None:
 
     monkeypatch.setenv("BOOKSHELF_SCAN_IGNORE", " @eaDir , *.tmp,,")
     assert Settings.from_env().scan_ignore == ("@eaDir", "*.tmp")
+
+
+def test_a_file_that_cannot_be_deleted_does_not_stop_deleting_the_user(
+    admin_client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    admin_client.post("/admin/users", data={"username": "bob", "password": "bobpass1"})
+    admin_client.post("/logout")
+    admin_client.post("/login", data={"username": "bob", "password": "bobpass1"})
+    for title in ("One", "Two"):
+        upload(admin_client, f"{title}.epub", make_epub(title=title))
+    admin_client.post("/logout")
+    admin_client.post("/login", data={"username": ADMIN[0], "password": ADMIN[1]})
+    with admin_client.app.state.sessionmaker() as db:
+        bob = db.scalar(select(User.id).where(User.username == "bob"))
+    storage = admin_client.app.state.storage
+    storage.user_files_dir(bob).mkdir(parents=True)
+    # A folder where the reader config belongs: it can't be unlinked either.
+    storage.user_reader_config(bob, "bob").mkdir(parents=True)
+
+    delete = storage.delete_book_files
+    calls = []
+
+    def fail_first(book):
+        calls.append(book)
+        if len(calls) == 1:
+            raise PermissionError(errno.EACCES, "Permission denied")
+        delete(book)
+
+    monkeypatch.setattr(storage, "delete_book_files", fail_first)
+    response = admin_client.post(f"/admin/users/{bob}/delete", follow_redirects=False)
+    assert response.status_code == 303
+    assert len(calls) == 2
+    assert not (storage.books_dir / str(bob)).exists()
+    assert not storage.user_files_dir(bob).exists()

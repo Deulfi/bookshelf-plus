@@ -715,3 +715,12 @@ def test_start_removes_old_upload_leftovers(
         "files/1/.upload-new",
         "files/1/statistics.sqlite3",
     ]
+
+
+def test_no_command_serves_with_the_settings(monkeypatch: pytest.MonkeyPatch) -> None:
+    served: list[tuple] = []
+    monkeypatch.setattr(command_line, "_serve", lambda *args: served.append(args))
+    monkeypatch.delenv("BOOKSHELF_HOST", raising=False)
+    monkeypatch.setenv("BOOKSHELF_PORT", "9000")
+    command_line.main([])
+    assert served == [("0.0.0.0", 9000, False)]

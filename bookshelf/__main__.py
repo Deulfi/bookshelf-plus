@@ -72,14 +72,11 @@ def main(argv: list[str] | None = None) -> None:
     reset.add_argument("username")
     reset.add_argument("--password", help="password (prompted if omitted)")
 
-    args = parser.parse_args(argv)
+    # No arguments means "serve", with its defaults from the environment.
+    args = parser.parse_args((sys.argv[1:] if argv is None else argv) or ["serve"])
 
-    if args.command in (None, "serve"):
-        _serve(
-            getattr(args, "host", "0.0.0.0"),
-            getattr(args, "port", 8080),
-            getattr(args, "reload", False),
-        )
+    if args.command == "serve":
+        _serve(args.host, args.port, args.reload)
         return
 
     settings = Settings.from_env()
