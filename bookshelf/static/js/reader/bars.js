@@ -16,7 +16,9 @@ const ACTIONS = {
 }
 
 // Immersive full screen (the Fullscreen API) only makes sense on a touch device that still has
-// browser chrome to hide: a plain mobile browser tab. The installed PWA is already chromeless
+// browser chrome to hide: a plain mobile browser tab. The reader never scrolls the page, so the
+// browser never slides its address and tab bars away; full screen is what removes them. It starts
+// with the first tap that leaves the bars hidden. The installed PWA is already chromeless
 // through the manifest (display: fullscreen), so requesting it there is redundant and would bring
 // back the browser's "exit full screen" toast — we skip it when already in fullscreen display
 // mode. On a desktop with a mouse it would flip on every click, so (pointer: coarse) keeps it off
@@ -38,7 +40,7 @@ export class Bars {
     #timer = null
     #ctx
     #immersive = false
-    #immersiveDone = false // full screen entered once this session; don't re-request
+    #immersiveDone = false // full screen asked for or entered once this session; don't ask again
 
     constructor(ctx, layout) {
         this.#ctx = ctx
@@ -131,14 +133,16 @@ export class Bars {
         this.show(false)
     }
 
-    /** Go immersive once: enter full screen the first time the bars hide after a user gesture,
-     *  then stay there — the bars just overlay the reader when shown, so there is no exit/re-enter
-     *  churn and the browser's full-screen toast appears at most once. Entering needs a recent
-     *  gesture (the tap that hid the bars provides it; the load-time auto-hide does not, which is
-     *  harmless — a failed request shows no toast). Touch / installed-PWA only (immersiveContext). */
+    /** Go immersive once: enter full screen on the first tap that leaves the bars hidden (turning a
+     *  page, or hiding the bars), then stay there — the bars just overlay the reader when shown, so
+     *  there is no exit/re-enter churn and the browser's full-screen toast appears at most once.
+     *  Entering needs a recent gesture (a tap gives it; the load-time auto-hide does not, which is
+     *  harmless — a failed request shows no toast, and the next tap tries again). Touch only, and
+     *  not in the installed PWA (immersiveContext). */
     #goImmersive() {
         if (!this.#immersive || this.#immersiveDone || document.fullscreenElement) return
-        document.documentElement.requestFullscreen?.().catch(() => {})
+        this.#immersiveDone = true // set now: a tap that also hides the bars asks only once
+        document.documentElement.requestFullscreen?.().catch(() => { this.#immersiveDone = false })
     }
 
     get visible() {
@@ -189,7 +193,8 @@ export class Bars {
 
     /**
      * A tap at viewport position (x, y). Top/bottom zones toggle the bars; in page mode the
-     * left/right thirds turn pages; anything else hides the bars again.
+     * left/right thirds turn pages; anything else hides the bars again. A tap that leaves the bars
+     * hidden enters full screen in a mobile browser tab (#goImmersive).
      */
     tap(x, y) {
         const zone = Number(this.#options.tapZone) || 0.18
@@ -197,9 +202,12 @@ export class Bars {
         if (!this.#ctx.engine.scrolled) {
             const action = this.tapMap().actionAt(x / innerWidth, y / height)
             // letters not listed here are reserved for future actions and do nothing
-            return ACTIONS[action]?.(this, this.#ctx)
+            ACTIONS[action]?.(this, this.#ctx)
+        } else if (y < height * zone || y > height * (1 - zone)) {
+            this.toggle()
+        } else if (this.visible) {
+            this.hide()
         }
-        if (y < height * zone || y > height * (1 - zone)) return this.toggle()
-        if (this.visible) this.hide()
+        if (!this.visible) this.#goImmersive()
     }
 }
