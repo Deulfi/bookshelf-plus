@@ -10,9 +10,10 @@ from fastapi.exception_handlers import http_exception_handler
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
+from starlette.datastructures import Headers
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.gzip import GZipMiddleware
-from starlette.types import ASGIApp, Receive, Scope, Send
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from . import __version__
 from .bodylimit import BodyLimit
@@ -67,6 +68,30 @@ class KeepPeer:
             client = scope.get("client")
             scope[PEER_KEY] = client[0] if client else ""
         await self.app(scope, receive, send)
+
+
+class GZipPages:
+    """gzip for what the server writes itself (pages, JSON, feeds). Files (books, covers, fonts,
+    WebDAV) offer byte ranges and go out as they are. Their media type can't tell them apart:
+    HTML and TXT books have the types of pages."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        async def behind_gzip(scope: Scope, receive: Receive, gzip_send: Send) -> None:
+            target = gzip_send
+
+            async def choose(message: Message) -> None:
+                nonlocal target
+                start = message["type"] == "http.response.start"
+                if start and "accept-ranges" in Headers(raw=message["headers"]):
+                    target = send  # a file: past the compression
+                await target(message)
+
+            await self.app(scope, receive, choose)
+
+        await GZipMiddleware(behind_gzip, minimum_size=1024, compresslevel=6)(scope, receive, send)
 
 
 def create_server() -> ASGIApp:
@@ -151,6 +176,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     # Added first, so innermost: the middleware below would hide its 413 from FastAPI.
     app.add_middleware(BodyLimit, max_upload_bytes=settings.max_upload_bytes)
+    # Inside the check below, which would turn every response into a stream without a length.
+    app.add_middleware(GZipPages)
 
     if settings.auth != "password":
         # Without a login cookie (SameSite=Lax), nothing else stops another website from
