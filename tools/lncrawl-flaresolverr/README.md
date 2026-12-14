@@ -11,4 +11,4 @@ after image updates.
 ```
 
 How it works, the settings and its limits: see the
-[wiki](https://github.com/Deulfi/Bookshelf/wiki/lncrawl-and-FlareSolverr).
+[wiki](https://github.com/Deulfi/bookshelf-plus/wiki/lncrawl-and-FlareSolverr).

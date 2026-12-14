@@ -44,7 +44,7 @@ There are no audiobooks, annotations or Kobo sync. If you need those, look at
 You need Docker with Compose. In an empty folder, run:
 
 ```bash
-curl -O https://raw.githubusercontent.com/Deulfi/Bookshelf/main/docker-compose.yml
+curl -O https://raw.githubusercontent.com/Deulfi/bookshelf-plus/main/docker-compose.yml
 docker compose up -d
 ```
 
@@ -64,7 +64,7 @@ docker compose up -d
 Back up the `bookshelf-data` volume (`/data` in the container). It holds everything except books in
 [a folder of your own](#use-a-folder-you-already-have). If you mount a host folder at `/data`
 instead, user ID 1000 needs write access to it. The
-[wiki](https://github.com/Deulfi/Bookshelf/wiki/Deployment-and-updates) explains how to pin a
+[wiki](https://github.com/Deulfi/bookshelf-plus/wiki/Deployment-and-updates) explains how to pin a
 version.
 
 ## Add books
@@ -95,14 +95,14 @@ After that, Bookshelf+ looks for new files at every start, and on a schedule if 
 - Deleting a book in Bookshelf+ deletes its file.
 - Scanned books belong to the first administrator. Other users don't see them.
 
-The [wiki](https://github.com/Deulfi/Bookshelf/wiki/Library-folders) has the details.
+The [wiki](https://github.com/Deulfi/bookshelf-plus/wiki/Library-folders) has the details.
 
 ## Read in the browser
 
 Press *Read in Browser* on a book's page. Tap near the top or bottom edge to show the toolbars. In
 scroll mode, keep scrolling at the end of a chapter to open the next one. You can rearrange the
 toolbars under *Settings → Web reader*, and add your own
-[themes, fonts and plugins](https://github.com/Deulfi/Bookshelf/wiki/Web-reader).
+[themes, fonts and plugins](https://github.com/Deulfi/bookshelf-plus/wiki/Web-reader).
 
 ![Web reader with its settings open](docs/screenshots/reader.png)
 
@@ -127,7 +127,7 @@ reader*: see *Settings → Books on your e-reader* in Bookshelf+.
 
 Other apps that support OPDS can use the catalog as well. In Readest, enter the first address under
 *KOReader Sync* in a book's menu. It can also
-[send its reading time](https://github.com/Deulfi/Bookshelf/wiki/Readest-and-BookOrbit).
+[send its reading time](https://github.com/Deulfi/bookshelf-plus/wiki/Readest-and-BookOrbit).
 
 Use HTTPS if your server can be reached from the internet, because e-readers send your password with
 every request.
@@ -144,9 +144,10 @@ every request.
   Accounts are created on the first visit.
 
 E-readers always log in with a username and password. With `none` and `header`, set the password
-under *Settings → Device password*. The [wiki](https://github.com/Deulfi/Bookshelf/wiki/Signing-in)
-has an example and lists the paths your proxy has to let through for e-readers. If the app can't be
-installed behind your proxy, let `/manifest.webmanifest`, `/sw.js` and `/static/icons/` through too.
+under *Settings → Device password*. The
+[wiki](https://github.com/Deulfi/bookshelf-plus/wiki/Signing-in) has an example and lists the paths
+your proxy has to let through for e-readers. If the app can't be installed behind your proxy, let
+`/manifest.webmanifest`, `/sw.js` and `/static/icons/` through too.
 
 Administrators can reset passwords under *Users*. If the administrator's own password is lost:
 
@@ -160,7 +161,7 @@ This needs a [lightnovel-crawler](https://github.com/lncrawl/lightnovel-crawler)
 Set `BOOKSHELF_LNCRAWL_URL`, `BOOKSHELF_LNCRAWL_USERNAME` and `BOOKSHELF_LNCRAWL_PASSWORD`, and a
 *Web novels* tab appears. Paste the link of a novel there to get it as an EPUB, and press
 *Check for new chapters* to update it later. See the
-[wiki](https://github.com/Deulfi/Bookshelf/wiki/Web-novels) for the setup.
+[wiki](https://github.com/Deulfi/bookshelf-plus/wiki/Web-novels) for the setup.
 
 ## Settings
 
@@ -196,8 +197,8 @@ Without Docker Compose, `BOOKSHELF_DATA_DIR` (default `./data`) sets the data fo
 You need Python 3.12 or newer.
 
 ```bash
-git clone https://github.com/Deulfi/Bookshelf.git
-cd Bookshelf
+git clone https://github.com/Deulfi/bookshelf-plus.git
+cd bookshelf-plus
 python -m venv .venv
 source .venv/bin/activate            # Windows: .venv\Scripts\activate
 pip install -e ".[dev]"
