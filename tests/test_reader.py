@@ -11,7 +11,7 @@ from bookshelf.config import Settings
 from bookshelf.services import reader_config
 from bookshelf.services.reader_config import ReaderConfigError, deep_merge
 from bookshelf.storage import Storage
-from tests.conftest import make_chapter_epub, upload
+from tests.conftest import make_chapter_epub, make_epub, upload
 
 
 def bootstrap(page: str) -> dict:
@@ -472,3 +472,40 @@ def test_server_defaults_are_admin_only(admin_client: TestClient) -> None:
     response = admin_client.post("/settings/reader/server/layout", json={"layout": None})
     assert response.status_code == 403
     assert "Web reader: server-wide defaults" not in admin_client.get("/settings").text
+
+
+def test_config_files_in_other_encodings_do_not_break_the_reader(
+    admin_client: TestClient, settings: Settings
+) -> None:
+    book_id = upload(admin_client, "a.epub", make_epub()).json()["id"]
+    path = settings_path(admin_client, "admin")
+    path.parent.mkdir(parents=True)
+    theme = '{"themes": [{"id": "n", "label": "Nächte", "bg": "#000", "fg": "#fff"}]}'
+    path.write_bytes(theme.encode("cp1252"))
+    (settings.data_dir / "reader" / "layout.json").write_text(
+        '{"top": ["exit"]}',
+        encoding="utf-8-sig",  # as Windows Notepad may save it
+    )
+
+    assert admin_client.get(f"/read/{book_id}").status_code == 200
+    page = admin_client.get("/settings")
+    assert page.status_code == 200 and "N�chte" in page.text
+    storage = admin_client.app.state.storage
+    assert reader_config.load_server_overrides(storage) == {"layout": {"top": ["exit"]}}
+    assert json.loads(reader_config.server_config_text(storage))["layout"] == {"top": ["exit"]}
+
+    # The bar editor must not write the replacement characters over the umlauts.
+    saved = admin_client.post("/settings/reader/layout", json={"layout": {"top": ["exit"]}})
+    assert saved.status_code == 422 and path.read_bytes() == theme.encode("cp1252")
+
+
+def test_saving_the_server_config_keeps_a_file_with_a_typo(
+    admin_client: TestClient, settings: Settings
+) -> None:
+    reader = settings.data_dir / "reader"
+    reader.mkdir(parents=True, exist_ok=True)
+    (reader / "themes.json").write_text("[{oops", encoding="utf-8")
+    (reader / "layout.json").write_text('{"top": ["exit"]}', encoding="utf-8")
+    assert admin_client.post("/settings/reader/server", data={"config": ""}).status_code == 200
+    assert (reader / "themes.json").read_text(encoding="utf-8") == "[{oops"
+    assert not (reader / "layout.json").exists()  # it was in the box, and was removed from it

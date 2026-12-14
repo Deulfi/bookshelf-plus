@@ -210,7 +210,7 @@ def load_server_overrides(storage: Storage) -> dict[str, Any]:
         if not path.is_file():
             continue
         try:
-            data = {part: json.loads(path.read_text(encoding="utf-8"))}
+            data = {part: json.loads(path.read_text(encoding="utf-8-sig"))}
             validate_override(data)
         except (OSError, ValueError, ReaderConfigError) as error:
             print(f"[reader] ignoring {path}: {error}", flush=True)
@@ -225,7 +225,7 @@ def server_config_text(storage: Storage) -> str:
     data: dict[str, Any] = {}
     for part in PARTS:
         try:
-            data[part] = json.loads((storage.reader_dir / f"{part}.json").read_text("utf-8"))
+            data[part] = json.loads((storage.reader_dir / f"{part}.json").read_text("utf-8-sig"))
         except (OSError, ValueError):
             continue
     return json.dumps(data, indent=2, ensure_ascii=False) + "\n" if data else ""
@@ -245,8 +245,10 @@ def _write_server_part(storage: Storage, part: str, value: Any) -> None:
 def save_server_config(storage: Storage, text: str) -> None:
     """Replace the server-wide files (layout.json, settings.json, themes.json) for everyone."""
     data = parse_override(text)  # raises ReaderConfigError
+    shown = json.loads(server_config_text(storage) or "{}")
     for part in PARTS:
-        _write_server_part(storage, part, data.get(part))
+        if part in data or part in shown:  # a file with a typo isn't in the editor: keep it
+            _write_server_part(storage, part, data.get(part))
 
 
 def save_server_layout(storage: Storage, layout: dict[str, Any] | None) -> None:
@@ -276,7 +278,8 @@ def user_config_path(storage: Storage, user: User) -> Path:
 def user_config_text(storage: Storage, user: User) -> str:
     """The user's override file as it is on disk ("" when there is none)."""
     try:
-        return user_config_path(storage, user).read_text(encoding="utf-8")
+        # Another encoding (Windows-1252) must not stop the user from seeing and fixing the file.
+        return user_config_path(storage, user).read_text(encoding="utf-8-sig", errors="replace")
     except FileNotFoundError:
         return ""
 
@@ -309,8 +312,13 @@ def save_user_config(storage: Storage, user: User, text: str) -> None:
 def save_user_layout(storage: Storage, user: User, layout: dict[str, Any] | None) -> None:
     """Set (or with None remove) only the ``layout`` part of the user's file; the bar editor
     uses this so that hand-written themes and settings stay untouched."""
+    text = user_config_text(storage, user)
+    if "\ufffd" in text:  # writing it back would replace the user's umlauts for good
+        raise ReaderConfigError(
+            "Your reader configuration file is not saved as UTF-8, fix it first in the settings."
+        )
     try:
-        data = parse_override(user_config_text(storage, user))
+        data = parse_override(text)
     except ReaderConfigError as error:
         raise ReaderConfigError(
             f"Your reader configuration file has an error, fix it first: {error}"

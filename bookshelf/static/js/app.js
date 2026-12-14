@@ -154,6 +154,17 @@
   updateAllHscroll();
   window.addEventListener("resize", updateAllHscroll);
   document.body.addEventListener("htmx:afterSettle", updateAllHscroll);
+
+  // A running web novel import replaces its card every few seconds: keep an opened log open.
+  let openLog = null; // id of the card being replaced, if its log is open
+  document.body.addEventListener("htmx:beforeSwap", (event) => {
+    const card = event.detail.target;
+    openLog = card.querySelector(":scope > .webnovel-log[open]") ? card.id : null;
+  });
+  document.body.addEventListener("htmx:afterSwap", () => {
+    const log = openLog && document.getElementById(openLog)?.querySelector(".webnovel-log");
+    if (log) log.open = true;
+  });
   document.addEventListener(
     "scroll",
     (event) => {

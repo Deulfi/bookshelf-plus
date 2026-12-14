@@ -54,7 +54,6 @@ export class Bars {
             statusBottom: document.getElementById('reader-status-bottom'),
         }
         // The lines sit just inside the bars while those are shown: follow the bars' height
-        // (it depends on the safe area and on what is in them).
         // (it depends on the safe area and on what is in them). Measured on every show as well,
         // since a resize observer only reports once the page is drawn.
         const heights = new ResizeObserver(() => this.#measure())

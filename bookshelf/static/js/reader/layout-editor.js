@@ -269,7 +269,7 @@ export async function mountLayoutEditor(root, {
             h('strong', {}, `${labelOf(item.id)} options`),
             options.map(option => {
                 const value = item[option.key] ?? option.default
-                const id = `le-${bar}-${index}-${option.key}`
+                const id = `le-${instance}-${bar}-${index}-${option.key}`
                 if (option.type === 'toggle') return h('label', { class: 'le-option le-option-inline', for: id },
                     h('input', { type: 'checkbox', id, checked: Boolean(value),
                         onchange: e => set(option.key, e.target.checked, option.default) }), option.label ?? option.key)
