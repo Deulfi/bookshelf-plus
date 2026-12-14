@@ -2,9 +2,9 @@ name: CI
 
 # Tests run for every push and pull request. Only a version tag (v1.2.3) publishes the Docker
 # image to the GitHub Container Registry, once the tests pass:
-#   ghcr.io/<owner>/<repo>:1.2.3    the release
-#   ghcr.io/<owner>/<repo>:1.2      newest release of 1.2.x
-#   ghcr.io/<owner>/<repo>:latest   newest release
+#   ghcr.io/<owner>/bookshelf:1.2.3    the release
+#   ghcr.io/<owner>/bookshelf:1.2      newest release of 1.2.x
+#   ghcr.io/<owner>/bookshelf:latest   newest release
 # A pre-release tag (v1.2.3-beta.1, anything with "-") publishes only :1.2.3-beta.1 and :beta.
 # Pull requests (and the manual "Run workflow" button) only check that the image builds. Pushes to
 # main run the tests alone: a release pushes main and its tag together, and the tag's run already
@@ -63,7 +63,8 @@ jobs:
         id: meta
         uses: docker/metadata-action@v5
         with:
-          images: ghcr.io/${{ github.repository }}
+          # Not the repo's name: renaming the repo must not move the image people pull.
+          images: ghcr.io/${{ github.repository_owner }}/bookshelf
           flavor: latest=false
           tags: |
             type=semver,pattern={{version}}
