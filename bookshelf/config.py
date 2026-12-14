@@ -8,9 +8,16 @@ from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 
+def env_value(name: str, default: str) -> str:
+    """A variable's value. Empty or blank means the default: Unraid and Portainer pass a
+    cleared field that way."""
+    value = os.environ.get(name, "")
+    return value if value.strip() else default
+
+
 def _env_bool(name: str, default: bool) -> bool:
-    value = os.environ.get(name)
-    if value is None:
+    value = env_value(name, "")
+    if not value:
         return default
     return value.strip().lower() in {"1", "true", "yes", "on"}
 
@@ -80,11 +87,11 @@ class Settings:
             auth=os.environ.get("BOOKSHELF_AUTH", "password").strip().lower() or "password",
             auth_header=os.environ.get("BOOKSHELF_AUTH_HEADER", "").strip() or "Remote-User",
             auth_proxies=_env_list("BOOKSHELF_AUTH_PROXIES"),
-            data_dir=Path(os.environ.get("BOOKSHELF_DATA_DIR", "./data")),
+            data_dir=Path(env_value("BOOKSHELF_DATA_DIR", "./data")),
             allow_registration=_env_bool("BOOKSHELF_ALLOW_REGISTRATION", False),
-            max_upload_mb=int(os.environ.get("BOOKSHELF_MAX_UPLOAD_MB", "200")),
-            session_days=int(os.environ.get("BOOKSHELF_SESSION_DAYS", "30")),
-            max_webdav_mb=int(os.environ.get("BOOKSHELF_MAX_WEBDAV_MB", "200")),
+            max_upload_mb=int(env_value("BOOKSHELF_MAX_UPLOAD_MB", "200")),
+            session_days=int(env_value("BOOKSHELF_SESSION_DAYS", "30")),
+            max_webdav_mb=int(env_value("BOOKSHELF_MAX_WEBDAV_MB", "200")),
             secure_cookies=_env_bool("BOOKSHELF_SECURE_COOKIES", False),
             timezone=os.environ.get("TZ", "UTC"),
             ingest_dir=_env_path("BOOKSHELF_INGEST_DIR"),
@@ -93,7 +100,7 @@ class Settings:
             lncrawl_username=os.environ.get("BOOKSHELF_LNCRAWL_USERNAME", "").strip(),
             lncrawl_password=os.environ.get("BOOKSHELF_LNCRAWL_PASSWORD", ""),
             lncrawl_verify_tls=_env_bool("BOOKSHELF_LNCRAWL_VERIFY_TLS", True),
-            lncrawl_timeout=int(os.environ.get("BOOKSHELF_LNCRAWL_TIMEOUT", "60")),
+            lncrawl_timeout=int(env_value("BOOKSHELF_LNCRAWL_TIMEOUT", "60")),
             # FORWARDED_ALLOW_IPS is uvicorn's own name for it, still read for older setups.
             forwarded_allow_ips=(
                 os.environ.get("BOOKSHELF_FORWARDED_ALLOW_IPS")

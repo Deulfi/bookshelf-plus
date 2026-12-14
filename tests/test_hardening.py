@@ -18,12 +18,22 @@ from fastapi.testclient import TestClient
 from PIL import Image
 from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 
+from bookshelf import __main__ as command_line
+from bookshelf.config import Settings
+from bookshelf.main import create_app
 from bookshelf.models import Book, User
 from bookshelf.routers import library as library_router
 from bookshelf.security import md5_hex
 from bookshelf.services import chapters, library, users, webnovels
 from bookshelf.services.files import FileStore, PreconditionFailed
-from bookshelf.services.lncrawl import Artifact, Job, WebnovelClient, WebnovelError
+from bookshelf.services.lncrawl import (
+    Artifact,
+    Job,
+    WebnovelClient,
+    WebnovelError,
+    WebnovelNoAnswer,
+    WebnovelUnavailable,
+)
 from bookshelf.services.metadata.base import read_member
 
 from .conftest import ADMIN, make_epub, upload
@@ -592,3 +602,116 @@ def test_docker_default_does_not_believe_made_up_addresses() -> None:
     scope = {"type": "http", "scheme": "http", "client": ("172.18.0.2", 1), "headers": headers}
     asyncio.run(ProxyHeadersMiddleware(app, trusted)(scope, None, None))
     assert seen == ["203.0.113.9"]
+
+
+def test_a_slow_download_holds_no_database_connection(admin_client: TestClient) -> None:
+    book_id = upload(admin_client, "a.epub", make_epub()).json()["id"]
+    app = admin_client.app
+    pool = app.state.sessionmaker.kw["bind"].pool
+    held: list[int] = []
+
+    async def watched(scope, receive, send):
+        async def note(message):
+            if scope.get("path") == f"/books/{book_id}/file":
+                held.append(pool.checkedout())
+            await send(message)
+
+        await app(scope, receive, note)
+
+    reader = TestClient(watched)
+    reader.cookies = admin_client.cookies
+    assert reader.get(f"/books/{book_id}/file").status_code == 200
+    assert held and set(held) == {0}
+
+
+@pytest.mark.parametrize(
+    ("status", "expected"),
+    [
+        (500, WebnovelError),
+        (502, WebnovelUnavailable),
+        (503, WebnovelUnavailable),
+        (504, WebnovelNoAnswer),
+    ],
+)
+def test_a_restarting_lncrawl_is_worth_retrying(
+    tmp_path: Path, status: int, expected: type[WebnovelError]
+) -> None:
+    def signed_in(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/auth/login":
+            return httpx.Response(200, json={"token": "t"})
+        return httpx.Response(status)
+
+    artifact = Artifact("n", "epub", "x.epub", 0, "novels/x.epub", 0)
+    down = _client(lambda request: httpx.Response(status))
+    for call in (
+        lambda: down.job("j"),
+        down._login_token,
+        lambda: _client(signed_in).download_epub(artifact, tmp_path / "out.epub"),
+    ):
+        with pytest.raises(WebnovelError) as raised:
+            call()
+        assert type(raised.value) is expected
+
+
+def test_empty_settings_mean_the_default(monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in (
+        "DATA_DIR",
+        "MAX_UPLOAD_MB",
+        "MAX_WEBDAV_MB",
+        "SESSION_DAYS",
+        "LNCRAWL_TIMEOUT",
+        "LNCRAWL_VERIFY_TLS",
+    ):
+        monkeypatch.setenv(f"BOOKSHELF_{name}", " " if name == "LNCRAWL_VERIFY_TLS" else "")
+    settings = Settings.from_env()
+    assert settings.data_dir == Path("./data")
+    assert (settings.max_upload_mb, settings.max_webdav_mb, settings.session_days) == (200, 200, 30)
+    assert settings.lncrawl_timeout == 60 and settings.lncrawl_verify_tls is True
+
+    served: list[tuple] = []
+    monkeypatch.setattr(command_line, "_serve", lambda *args: served.append(args))
+    monkeypatch.setenv("BOOKSHELF_HOST", "")
+    monkeypatch.setenv("BOOKSHELF_PORT", " ")
+    command_line.main(["serve"])
+    assert served == [("0.0.0.0", 8080, False)]
+
+    monkeypatch.setenv("BOOKSHELF_MAX_UPLOAD_MB", "abc")
+    with pytest.raises(ValueError):
+        Settings.from_env()
+
+
+def test_start_removes_old_upload_leftovers(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    data = settings.data_dir
+    (data / "tmp").mkdir(parents=True)
+    (data / "files" / "1").mkdir(parents=True)
+    names = (
+        "tmp/old",
+        "tmp/new",
+        "tmp/locked",
+        "files/1/.upload-old",
+        "files/1/.upload-new",
+        "files/1/statistics.sqlite3",
+    )
+    two_days_ago = time.time() - 2 * 86400
+    for name in names:
+        (data / name).write_bytes(b"x")
+        if not name.endswith("new"):
+            os.utime(data / name, (two_days_ago, two_days_ago))
+
+    unlink = Path.unlink
+
+    def refuse(path: Path, missing_ok: bool = False) -> None:
+        if path.name == "locked":
+            raise PermissionError("no")
+        unlink(path, missing_ok=missing_ok)
+
+    monkeypatch.setattr(Path, "unlink", refuse)
+    create_app(settings)
+    assert [n for n in names if (data / n).exists()] == [
+        "tmp/new",
+        "tmp/locked",
+        "files/1/.upload-new",
+        "files/1/statistics.sqlite3",
+    ]

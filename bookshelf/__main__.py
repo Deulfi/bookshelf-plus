@@ -5,10 +5,9 @@ from __future__ import annotations
 import argparse
 import contextlib
 import getpass
-import os
 import sys
 
-from .config import Settings
+from .config import Settings, env_value
 from .db import init_database
 from .services import users
 
@@ -60,8 +59,8 @@ def main(argv: list[str] | None = None) -> None:
     commands = parser.add_subparsers(dest="command")
 
     serve = commands.add_parser("serve", help="run the web server (default)")
-    serve.add_argument("--host", default=os.environ.get("BOOKSHELF_HOST", "0.0.0.0"))
-    serve.add_argument("--port", type=int, default=int(os.environ.get("BOOKSHELF_PORT", "8080")))
+    serve.add_argument("--host", default=env_value("BOOKSHELF_HOST", "0.0.0.0"))
+    serve.add_argument("--port", type=int, default=int(env_value("BOOKSHELF_PORT", "8080")))
     serve.add_argument("--reload", action="store_true", help="auto-reload on code changes (dev)")
 
     create = commands.add_parser("create-user", help="create a user account")

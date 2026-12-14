@@ -35,7 +35,8 @@ def get_storage(request: Request) -> Storage:
     return request.app.state.storage
 
 
-DB = Annotated[Session, Depends(get_db)]
+# "function" closes the session before the response is sent: slow downloads would use up the pool.
+DB = Annotated[Session, Depends(get_db, scope="function")]
 AppSettings = Annotated[Settings, Depends(get_settings)]
 AppStorage = Annotated[Storage, Depends(get_storage)]
 

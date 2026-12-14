@@ -82,3 +82,19 @@ def test_change_password(admin_client: TestClient) -> None:
         "/login", data={"username": "admin", "password": "newpass1"}, follow_redirects=False
     )
     assert response.status_code == 303
+
+
+def test_signing_in_again_returns_to_the_page_not_to_a_fragment(admin_client: TestClient) -> None:
+    admin_client.post("/logout")
+    page = {"HX-Request": "true", "HX-Current-URL": "http://testserver/books/1?sessions_page=2"}
+    for response in (
+        admin_client.get("/books/1/sessions?page=2", headers=page),
+        admin_client.post("/books/1/progress/delete", headers=page),
+    ):
+        assert response.headers["HX-Redirect"] == "/login?next=/books/1%3Fsessions_page%3D2"
+    for headers in (
+        {"HX-Request": "true"},
+        {"HX-Request": "true", "HX-Current-URL": "http://testserver/"},
+    ):
+        response = admin_client.get("/books/1/sessions", headers=headers)
+        assert response.headers["HX-Redirect"] == "/login"

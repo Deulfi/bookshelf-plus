@@ -100,6 +100,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     settings.data_dir.mkdir(parents=True, exist_ok=True)
     storage = Storage(settings.data_dir, settings.ingest_dir, settings.scan_ignore)
     storage.ensure_dirs()
+    storage.remove_stale_uploads()
 
     app = FastAPI(title="Bookshelf", version=__version__, openapi_url=None)  # no API docs either
     app.state.settings = settings
@@ -187,12 +188,16 @@ async def _login_required_handler(request: Request, _exc: Exception) -> Response
     if settings.auth == "header":  # there is no login page; the proxy signs people in
         detail = f"Not signed in: the request has no {settings.auth_header} header from the proxy."
         return await _http_error_handler(request, StarletteHTTPException(401, detail))
+    htmx = request.headers.get("HX-Request") == "true"
+    # htmx fetches fragments: come back to the page the user is on, not to what was asked for.
+    if htmx:
+        page = urlsplit(request.headers.get("HX-Current-URL", ""))
+    else:
+        page = request.url if request.method == "GET" else urlsplit("")
     target = "/login"
-    if request.method == "GET" and request.url.path != "/":
-        target += "?next=" + quote(
-            request.url.path + (f"?{request.url.query}" if request.url.query else "")
-        )
-    if request.headers.get("HX-Request") == "true":
+    if page.path not in ("", "/"):
+        target += "?next=" + quote(page.path + (f"?{page.query}" if page.query else ""))
+    if htmx:
         return Response(status_code=204, headers={"HX-Redirect": target})
     return RedirectResponse(target, status_code=303)
 
