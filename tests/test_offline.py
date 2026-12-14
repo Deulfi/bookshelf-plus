@@ -5,7 +5,7 @@ from __future__ import annotations
 import time
 
 from fastapi.testclient import TestClient
-from sqlalchemy import select
+from sqlalchemy import event, select
 
 from bookshelf.models import ReadingSession, WebReadingTime
 
@@ -102,3 +102,21 @@ def test_late_reading_of_a_replaced_or_different_book(admin_client: TestClient) 
     older_file = _item(book, now, document="0" * 32)
     assert _send(admin_client, book, older_file).json() == {"added": 1}
     assert admin_client.get(book["positionUrl"]).json()["progress"] == older_file["progress"]
+
+
+def test_books_to_keep_are_loaded_in_one_go(admin_client: TestClient) -> None:
+    ids = [
+        upload(admin_client, f"{t}.epub", make_epub(title=t)).json()["id"]
+        for t in ("One", "Two", "Three", "Four")
+    ]
+    statements: list[str] = []
+    engine = admin_client.app.state.sessionmaker.kw["bind"]
+    event.listen(engine, "before_cursor_execute", lambda *args: statements.append(args[2]))
+
+    def count(opened: list[int]) -> int:
+        statements.clear()
+        books = admin_client.get("/api/offline", params={"opened": opened}).json()["books"]
+        assert [b["id"] for b in books] == opened
+        return len(statements)
+
+    assert count(ids[:1]) == count(ids[::-1])

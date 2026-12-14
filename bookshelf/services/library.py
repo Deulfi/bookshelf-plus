@@ -41,6 +41,13 @@ class LibraryError(Exception):
     """An import/edit error with a user-facing message."""
 
 
+class FileError(LibraryError):
+    """The disk refused: full, read-only, no permission."""
+
+    def __init__(self, action: str, error: OSError) -> None:
+        super().__init__(f"The server could not {action} the file: {error.strerror or error}.")
+
+
 class DuplicateBookError(LibraryError):
     def __init__(self, book: Book) -> None:
         super().__init__(f"Already in your library as “{book.title}”.")
@@ -132,6 +139,8 @@ def import_book(
         # The same file uploaded twice at once: the other upload was faster.
         if isinstance(error, IntegrityError) and (existing := db.scalar(same_file)):
             raise DuplicateBookError(existing) from None
+        if isinstance(error, OSError):
+            raise FileError("save", error) from error
         raise
     finally:
         temp_path.unlink(missing_ok=True)
@@ -236,6 +245,9 @@ def replace_file(
             filename=filename,
         )
         return book
+    except OSError as error:
+        db.rollback()
+        raise FileError("save", error) from error
     finally:
         temp_path.unlink(missing_ok=True)
 
@@ -778,9 +790,15 @@ def books_by_document(db: Session, user: User, documents: list[str]) -> dict[str
     return found
 
 
+def get_entries(db: Session, user: User, book_ids: list[int]) -> list[BookEntry]:
+    """``user``'s books among ``book_ids`` in that order, each once, in one query."""
+    statement = _scoped(select(*_ENTRY), user).where(Book.id.in_(book_ids))
+    found = {entry.book.id: entry for entry in _entries(db, statement)}
+    return [found[book_id] for book_id in dict.fromkeys(book_ids) if book_id in found]
+
+
 def get_entry(db: Session, user: User, book_id: int) -> BookEntry | None:
-    statement = _scoped(select(*_ENTRY), user).where(Book.id == book_id)
-    entries = _entries(db, statement)
+    entries = get_entries(db, user, [book_id])
     return entries[0] if entries else None
 
 
@@ -858,6 +876,9 @@ def set_device_sync(db: Session, book: Book, enabled: bool) -> None:
 
 
 def delete_book(db: Session, storage: Storage, book: Book) -> None:
-    storage.delete_book_files(book)
+    try:
+        storage.delete_book_files(book)
+    except OSError as error:
+        raise FileError("delete", error) from error
     db.delete(book)
     db.commit()

@@ -28,9 +28,11 @@ the settings page (``extra_ignore``).
 from __future__ import annotations
 
 import contextlib
+import logging
 import os
 import re
 import shutil
+import time
 import uuid
 from collections.abc import Iterator
 from fnmatch import fnmatchcase
@@ -43,6 +45,8 @@ from sqlalchemy.orm import Session
 from .formats import detect_format
 from .models import Book
 from .services import naming
+
+logger = logging.getLogger(__name__)
 
 
 class BookFile(Protocol):
@@ -106,6 +110,17 @@ class Storage:
     def ensure_dirs(self) -> None:
         for directory in (self.books_dir, self.covers_dir, self.tmp_dir, self.files_dir):
             directory.mkdir(parents=True, exist_ok=True)
+
+    def remove_stale_uploads(self) -> None:
+        """Delete the temp files of uploads that a stopped server left behind. Only ones older
+        than a day: another process may be writing into the same folders."""
+        limit = time.time() - 86400
+        for path in [*self.tmp_dir.glob("*"), *self.files_dir.glob("*/.upload-*")]:
+            try:
+                if path.is_file() and path.stat().st_mtime < limit:
+                    path.unlink()
+            except OSError as error:
+                logger.warning("Could not delete %s: %s", path, error)
 
     def _locate(self, book: BookFile) -> tuple[Path, Path] | None:
         if self.ingest_dir is not None:
@@ -188,14 +203,19 @@ class Storage:
             relative = self.unique_relative(root, relative)
             target = root / relative
             target.parent.mkdir(parents=True, exist_ok=True)
-            try:
-                # Exclusive create: a second upload of the same title that picked this name at
-                # the same moment must not overwrite the first file.
-                with source.open("rb") as src, target.open("xb") as out:
-                    shutil.copyfileobj(src, out, 1024 * 1024)
-            except FileExistsError:
-                continue
-            shutil.copystat(source, target)
+            with source.open("rb") as src:
+                try:
+                    # Exclusive create: a second upload of the same title that picked this name
+                    # at the same moment must not overwrite the first file.
+                    out = target.open("xb")
+                except FileExistsError:
+                    continue
+                try:
+                    with out:
+                        shutil.copyfileobj(src, out, 1024 * 1024)
+                except BaseException:
+                    target.unlink(missing_ok=True)  # a scan would import the cut-off file
+                    raise
             return relative
 
     def replace_book_file(self, book: Book, source: Path, fmt: str) -> str:
@@ -208,7 +228,7 @@ class Storage:
         relative = self.unique_relative(root, relative, own=current)
         target = root / relative
         target.parent.mkdir(parents=True, exist_ok=True)
-        staging = target.with_name(f".{target.name}.{uuid.uuid4().hex}.part")
+        staging = target.with_name(f".{uuid.uuid4().hex}.part")  # not longer for a long name
         try:
             shutil.copyfile(source, staging)
             os.replace(staging, target)

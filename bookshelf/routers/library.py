@@ -451,9 +451,14 @@ def toggle_device_sync(
 
 
 @router.post("/books/{book_id}/delete")
-def delete_book(db: DB, user: CurrentUser, storage: AppStorage, book_id: int) -> Response:
+def delete_book(
+    request: Request, db: DB, user: CurrentUser, storage: AppStorage, book_id: int
+) -> Response:
     entry = _entry_or_404(db, user, book_id)
-    library.delete_book(db, storage, entry.book)
+    try:
+        library.delete_book(db, storage, entry.book)
+    except library.LibraryError as exc:
+        return _render_book(request, db, storage, user, entry, error=str(exc))
     return RedirectResponse("/", status_code=303)
 
 

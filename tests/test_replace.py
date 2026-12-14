@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import os
+import shutil
 import time
+from pathlib import Path
 
+import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 
@@ -189,3 +192,21 @@ def test_a_finished_web_novel_is_no_longer_finished_after_new_chapters(
     page = admin_client.get(f"/books/{book_id}").text
     assert "Chapter 4 of 8" in page
     assert "38%" in page
+
+
+def test_the_temporary_name_does_not_grow_with_the_books_name(
+    admin_client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A name near the limit of 255 bytes would pass it with anything added."""
+    book_id = upload(admin_client, "one.epub", make_epub()).json()["id"]
+    copied: list[Path] = []
+    copyfile = shutil.copyfile
+
+    def note(source, target):
+        copied.append(Path(target))
+        return copyfile(source, target)
+
+    monkeypatch.setattr(shutil, "copyfile", note)
+    assert _replace(admin_client, book_id, "one.epub", make_epub(title="New")).status_code == 303
+    [staging] = copied
+    assert staging.name.startswith(".") and len(staging.name) == len(".") + 32 + len(".part")

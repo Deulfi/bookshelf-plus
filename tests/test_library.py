@@ -1,4 +1,13 @@
+import errno
+import os
+import shutil
+from pathlib import Path
+
+import pytest
 from fastapi.testclient import TestClient
+
+from bookshelf.services.metadata.base import parse_float
+from bookshelf.storage import Storage
 
 from .conftest import make_epub, upload
 
@@ -126,3 +135,74 @@ def test_position_is_private(admin_client: TestClient, client: TestClient) -> No
         client.put(f"/api/books/{book_id}/position", json={"cfi": "x", "fraction": 0.5}).status_code
         == 404
     )
+
+
+def test_a_failed_copy_leaves_no_file_in_the_library(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    storage = Storage(tmp_path)
+    source = tmp_path / "upload"
+    source.write_bytes(b"whole book")
+
+    def full_disk(source, target, length=0):
+        target.write(b"whole")
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(shutil, "copyfileobj", full_disk)
+    with pytest.raises(OSError, match="No space"):
+        storage.store_book(source, tmp_path / "library", "Author/Book.epub")
+    assert not (tmp_path / "library" / "Author" / "Book.epub").exists()
+
+
+def test_upload_works_on_a_share_that_refuses_chmod(
+    admin_client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def refuse(*args, **kwargs):
+        raise PermissionError(errno.EPERM, "Operation not permitted")
+
+    monkeypatch.setattr(os, "chmod", refuse)
+    assert upload(admin_client, "a.epub", make_epub()).status_code == 201
+
+
+def test_disk_errors_are_explained(
+    admin_client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    book_id = upload(admin_client, "a.epub", make_epub()).json()["id"]
+    storage = admin_client.app.state.storage
+
+    def full_disk(*args, **kwargs):
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    def read_only(*args, **kwargs):
+        raise PermissionError(errno.EACCES, "Permission denied")
+
+    monkeypatch.setattr(storage, "store_book", full_disk)
+    monkeypatch.setattr(storage, "replace_book_file", full_disk)
+    monkeypatch.setattr(storage, "delete_book_files", read_only)
+    message = "The server could not save the file: No space left on device."
+
+    response = upload(admin_client, "b.epub", make_epub(title="Other"))
+    assert response.status_code == 422 and response.json()["error"] == message
+    response = admin_client.post(
+        f"/books/{book_id}/file", files={"file": ("a.epub", make_epub(title="New"))}
+    )
+    assert response.status_code == 422 and message in response.text
+    response = admin_client.post(f"/books/{book_id}/delete")
+    assert response.status_code == 422
+    assert "The server could not delete the file: Permission denied." in response.text
+    assert admin_client.get(f"/books/{book_id}").status_code == 200
+
+
+@pytest.mark.parametrize("value", ["nan", "inf", "-Infinity", "1e999"])
+def test_numbers_must_be_finite(value: str) -> None:
+    assert parse_float(value) is None
+
+
+def test_the_progress_dialog_refuses_nan(admin_client: TestClient) -> None:
+    book_id = upload(admin_client, "a.epub", make_epub()).json()["id"]
+    for data, message in (
+        ({"mode": "percent", "percent": "nan"}, "Enter a percentage from 0 to 100."),
+        ({"mode": "chapter", "chapter": "nan"}, "Enter a chapter number."),
+    ):
+        response = admin_client.post(f"/books/{book_id}/progress", data=data)
+        assert response.status_code == 422 and message in response.text

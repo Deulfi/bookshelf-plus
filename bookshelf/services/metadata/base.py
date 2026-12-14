@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import html
 import logging
+import math
 import re
 import zipfile
 from collections.abc import Callable
@@ -107,6 +108,7 @@ def html_to_text(value: str | None) -> str | None:
 
 def parse_float(value: str | None) -> float | None:
     try:
-        return float(value.replace(",", ".")) if value else None
+        number = float(value.replace(",", ".")) if value else None
     except ValueError:
         return None
+    return number if number is not None and math.isfinite(number) else None

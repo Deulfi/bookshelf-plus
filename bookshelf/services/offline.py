@@ -30,8 +30,5 @@ def books_to_keep(db: Session, user: User, opened: list[int]) -> list[library.Bo
         .order_by(Book.device_sync_at.desc(), Book.id.desc())
         .limit(MAX_MARKED)
     ).all()
-    entries = (
-        library.get_entry(db, user, book_id)
-        for book_id in dict.fromkeys([*opened[:MAX_OPENED], *marked])
-    )
-    return [e for e in entries if e is not None and e.book.format in READABLE_FORMATS]
+    entries = library.get_entries(db, user, [*opened[:MAX_OPENED], *marked])
+    return [e for e in entries if e.book.format in READABLE_FORMATS]
