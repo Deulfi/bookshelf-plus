@@ -51,7 +51,10 @@ def make_epub(
     series_index: str | None = "2",
     with_cover: bool = True,
 ) -> bytes:
-    """Build a minimal but valid EPUB 2 file in memory."""
+    """Build a minimal but valid EPUB 2 file in memory.
+
+    The zip records the time of the build (to 2 seconds): a test that needs the same file
+    twice builds it once."""
     if not series:
         series_meta = ""
     else:

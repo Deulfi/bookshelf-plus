@@ -516,15 +516,16 @@ def test_edit_is_saved_when_the_file_cannot_be_moved(
 def test_same_file_uploaded_twice_at_once(
     admin_client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    epub = make_epub()
     extract = library.extract_metadata
 
     def other_upload_first(*args):
         monkeypatch.setattr(library, "extract_metadata", extract)
-        assert upload(admin_client, "a.epub", make_epub()).status_code == 201
+        assert upload(admin_client, "a.epub", epub).status_code == 201
         return extract(*args)
 
     monkeypatch.setattr(library, "extract_metadata", other_upload_first)
-    second = upload(admin_client, "a.epub", make_epub())
+    second = upload(admin_client, "a.epub", epub)
     assert second.status_code == 409
     assert len(list(admin_client.app.state.storage.library_root(1).rglob("*.epub"))) == 1
 
