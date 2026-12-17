@@ -89,16 +89,15 @@ foliate-view { display: block; width: 100%; height: 100%; }
 .reader-status-line[hidden] { display: none; }
 /* In portrait the top line sits beside the camera, at the edge like the book's text, not below
    the cutout where it would lie in the middle of the text. With a cutout (--cutout > 0) it keeps
-   clear of the rounded corners, and a long title ends before the middle, where the camera is. */
+   clear of the rounded corners.
+   shortcut: a long title may pass behind a camera in the middle of the screen; browsers don't say
+   where the camera is (it may as well be in a corner), so the title gets the whole line. */
 .reader-status-top {
   --cutout: env(safe-area-inset-top, 0px);
   --corner: calc(12px + min(var(--cutout) / 4, 12px));
   top: 0;
   padding-left: max(var(--corner), env(safe-area-inset-left));
   padding-right: max(var(--corner), env(safe-area-inset-right));
-}
-.reader-page:not(.bars-visible) .reader-status-top > .rb-title {
-  max-width: calc(100% - min(var(--cutout) * 100, 50% + 24px));
 }
 .reader-status-bottom { bottom: 0; padding-bottom: env(safe-area-inset-bottom); }
 .bars-visible .reader-status-top { transform: translateY(var(--rb-top-h, 0px)); }

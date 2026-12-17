@@ -15,12 +15,9 @@ const ACTIONS = {
     ' ': bars => bars.toggle(), // empty space: the way to the bars in page mode
 }
 
-// Immersive full screen (the Fullscreen API) only makes sense on a touch device that still has
-// browser chrome to hide: a plain mobile browser tab. The installed PWA is already chromeless
-// through the manifest (display: fullscreen), so requesting it there is redundant and would bring
-// back the browser's "exit full screen" toast — we skip it when already in fullscreen display
-// mode. On a desktop with a mouse it would flip on every click, so (pointer: coarse) keeps it off
-// there too (the Full screen bar button still works everywhere).
+// "Full screen while reading" (a reader setting, on by default) uses the Fullscreen API: the first
+// tap that leaves the bars hidden enters it, and so does turning the setting on. Touch devices only:
+// with a mouse it would start on an ordinary click (the Full screen bar button works everywhere).
 const inFullScreen = () =>
     Boolean(document.fullscreenElement) || matchMedia('(display-mode: fullscreen)').matches
 
@@ -37,14 +34,19 @@ export class Bars {
     #options
     #timer = null
     #ctx
-    #immersive = false
-    #immersiveDone = false // full screen entered once this session; don't re-request
+    #immersiveDone = false // full screen asked for or entered once this session; don't ask again
 
     constructor(ctx, layout) {
         this.#ctx = ctx
         ctx.bars = this // elements (e.g. the progress popover) reach the bars through ctx
         this.#options = { enabled: true, delayMs: 3500, tapZone: 0.18, ...layout.autohide }
-        this.#immersive = this.#options.immersive !== false && immersiveContext()
+        // the tap on the switch is the gesture that full screen needs
+        ctx.prefs.addEventListener('change', ({ detail }) => {
+            if (!detail.keys.includes('fullScreen')) return
+            this.#immersiveDone = false
+            if (ctx.prefs.get('fullScreen')) this.#goImmersive()
+            else if (document.fullscreenElement) document.exitFullscreen().catch(() => {})
+        })
         this.#bars = {
             top: document.getElementById('reader-top'),
             bottom: document.getElementById('reader-bottom'),
@@ -125,20 +127,22 @@ export class Bars {
         this.#items = []
         for (const bar of [...Object.values(this.#bars), ...Object.values(this.#lines)]) bar?.replaceChildren()
         this.#options = { enabled: true, delayMs: 3500, tapZone: 0.18, ...layout.autohide }
-        this.#immersive = this.#options.immersive !== false && immersiveContext()
         this.#build(layout)
         if (location) this.update(location)
         this.show(false)
     }
 
-    /** Go immersive once: enter full screen the first time the bars hide after a user gesture,
-     *  then stay there — the bars just overlay the reader when shown, so there is no exit/re-enter
-     *  churn and the browser's full-screen toast appears at most once. Entering needs a recent
-     *  gesture (the tap that hid the bars provides it; the load-time auto-hide does not, which is
-     *  harmless — a failed request shows no toast). Touch / installed-PWA only (immersiveContext). */
+    /** Go immersive once: enter full screen on the first tap that leaves the bars hidden (turning a
+     *  page, or hiding the bars), then stay there — the bars just overlay the reader when shown, so
+     *  there is no exit/re-enter churn and the browser's full-screen toast appears at most once.
+     *  Entering needs a recent gesture (a tap gives it; the load-time auto-hide does not, which is
+     *  harmless — a failed request shows no toast, and the next tap tries again). Only with the
+     *  setting on, and on touch devices (immersiveContext). */
     #goImmersive() {
-        if (!this.#immersive || this.#immersiveDone || document.fullscreenElement) return
-        document.documentElement.requestFullscreen?.().catch(() => {})
+        if (!this.#ctx.prefs.get('fullScreen') || !immersiveContext()) return
+        if (this.#immersiveDone || document.fullscreenElement) return
+        this.#immersiveDone = true // set now: a tap that also hides the bars asks only once
+        document.documentElement.requestFullscreen?.().catch(() => { this.#immersiveDone = false })
     }
 
     get visible() {
@@ -189,7 +193,8 @@ export class Bars {
 
     /**
      * A tap at viewport position (x, y). Top/bottom zones toggle the bars; in page mode the
-     * left/right thirds turn pages; anything else hides the bars again.
+     * left/right thirds turn pages; anything else hides the bars again. A tap that leaves the bars
+     * hidden enters full screen if that setting is on (#goImmersive).
      */
     tap(x, y) {
         const zone = Number(this.#options.tapZone) || 0.18
@@ -197,9 +202,12 @@ export class Bars {
         if (!this.#ctx.engine.scrolled) {
             const action = this.tapMap().actionAt(x / innerWidth, y / height)
             // letters not listed here are reserved for future actions and do nothing
-            return ACTIONS[action]?.(this, this.#ctx)
+            ACTIONS[action]?.(this, this.#ctx)
+        } else if (y < height * zone || y > height * (1 - zone)) {
+            this.toggle()
+        } else if (this.visible) {
+            this.hide()
         }
-        if (y < height * zone || y > height * (1 - zone)) return this.toggle()
-        if (this.visible) this.hide()
+        if (!this.visible) this.#goImmersive()
     }
 }

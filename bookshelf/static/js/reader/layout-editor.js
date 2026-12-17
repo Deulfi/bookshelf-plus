@@ -47,7 +47,7 @@ function fromConfig(config) {
     return {
         ...lists,
         status: { show: 'always', ...config.status },
-        autohide: { enabled: true, delayMs: 3500, tapZone: 0.18, immersive: true, ...config.autohide },
+        autohide: { enabled: true, delayMs: 3500, tapZone: 0.18, ...config.autohide },
         chapterFlow: { overscrollPx: 160, ...config.chapterFlow },
     }
 }
@@ -308,10 +308,6 @@ export async function mountLayoutEditor(root, {
                 h('input', { type: 'checkbox', checked: autohide.enabled !== false,
                     onchange: e => { autohide.enabled = e.target.checked; markDirty() } }),
                 'Hide the bars automatically'),
-            h('label', { class: 'le-option le-option-inline' },
-                h('input', { type: 'checkbox', checked: autohide.immersive !== false,
-                    onchange: e => { autohide.immersive = e.target.checked; markDirty() } }),
-                'Full screen while reading (phones and installed app)'),
             h('div', { class: 'le-option' }, h('label', { for: `${uid}-status` }, 'Show the status lines'),
                 h('select', { class: 'input', id: `${uid}-status`,
                     onchange: e => { layout.status.show = e.target.value; markDirty() } },

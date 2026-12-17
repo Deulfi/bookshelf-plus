@@ -267,7 +267,7 @@ def test_layout_editor_keeps_the_rest_of_the_file(admin_client: TestClient) -> N
     [
         {"layout": {"top": [42]}},
         {"layout": {"autohide": {"delayMs": 5}}},
-        {"layout": {"autohide": {"immersive": "yes"}}},
+        {"layout": {"autohide": {"enabled": "yes"}}},
         {"layout": {"chapterFlow": {"overscrollPx": "far"}}},
         {"layout": {"statusTop": "clock"}},
         {"layout": {"statusBottom": [{"options": 1}]}},
@@ -316,15 +316,6 @@ def test_status_lines_are_saved_and_default_to_clock_and_pages(admin_client: Tes
     assert layout["statusBottom"][0] == {"id": "time", "hours": "24"}
     assert layout["status"]["show"] == "fullscreen"
     assert layout["top"]  # the bars keep their defaults
-
-
-def test_immersive_fullscreen_toggle_is_accepted(admin_client: TestClient) -> None:
-    assert (
-        admin_client.post(
-            "/settings/reader/layout", json={"layout": {"autohide": {"immersive": False}}}
-        ).status_code
-        == 200
-    )
 
 
 def test_layout_editor_refuses_to_overwrite_a_broken_file(admin_client: TestClient) -> None:

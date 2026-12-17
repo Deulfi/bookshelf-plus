@@ -232,6 +232,14 @@ engine.addEventListener('load', ({ detail: { doc } }) => {
     const frame = doc.defaultView?.frameElement ?? null
     doc.addEventListener('click', e => onBookClick(e, frame))
     doc.addEventListener('keydown', onKey)
+    // a swipe is reading on: the bars go (a tap may wobble a little)
+    let start = null
+    doc.addEventListener('touchstart', e => { start = e.touches[0] }, { passive: true })
+    doc.addEventListener('touchmove', e => {
+        const { screenX, screenY } = e.touches[0]
+        if (start && bars.visible && Math.hypot(screenX - start.screenX, screenY - start.screenY) > 16)
+            bars.hide()
+    }, { passive: true })
 })
 document.getElementById('reader').addEventListener('click', e => {
     if (e.target.closest('foliate-view') || e.target === e.currentTarget) onBookClick(e, null)

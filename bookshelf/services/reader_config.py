@@ -153,7 +153,7 @@ def validate_override(data: Any) -> None:
             section = layout.get(name, {})
             _require(isinstance(section, dict), f"“layout.{name}” must be an object.")
             for key, value in section.items():
-                if key in ("enabled", "immersive"):
+                if key == "enabled":
                     _require(isinstance(value, bool), f"“layout.{name}.{key}” must be true/false.")
                 elif key in limits:
                     low, high = limits[key]

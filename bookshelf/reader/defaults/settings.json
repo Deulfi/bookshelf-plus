@@ -123,6 +123,12 @@
           "default": false
         },
         {
+          "key": "fullScreen",
+          "type": "toggle",
+          "label": "Full screen while reading (phones and tablets)",
+          "default": true
+        },
+        {
           "key": "maxWidth",
           "type": "range",
           "label": "Text width",
