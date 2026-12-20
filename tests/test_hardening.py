@@ -47,7 +47,7 @@ HEADERS = {"x-auth-user": ADMIN[0], "x-auth-key": md5_hex(ADMIN[1])}
 def test_oversized_cover_is_rejected(
     admin_client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(library_router, "MAX_COVER_UPLOAD_BYTES", 1024)
+    monkeypatch.setattr(library_router, "MAX_COVER_BYTES", 1024)
     book_id = upload(admin_client, "a.epub", make_epub()).json()["id"]
     response = admin_client.post(
         f"/books/{book_id}",
@@ -212,7 +212,7 @@ def test_download_stops_at_the_size_cap(tmp_path: Path) -> None:
             return httpx.Response(200, json={"token": "t"})
         return httpx.Response(200, content=b"x" * 10_000)
 
-    artifact = Artifact("nv", "epub", "a.epub", 0, "novels/a.epub", 1)  # size unknown
+    artifact = Artifact("a.epub", 0, "novels/a.epub", 1)  # size unknown
     dest = tmp_path / "out.epub"
     with pytest.raises(WebnovelError):
         _client(handler, max_download_bytes=1000).download_epub(artifact, dest)
@@ -328,7 +328,7 @@ def test_store_book_never_overwrites(tmp_path: Path) -> None:
 @pytest.mark.parametrize("path", ["../x.epub", "/abs.epub", "http://evil/x", "a//b.epub"])
 def test_download_rejects_odd_artifact_paths(tmp_path: Path, path: str) -> None:
     client = WebnovelClient("http://lncrawl.invalid", "u", "p")
-    artifact = Artifact("n", "epub", "x.epub", 0, path, 0)
+    artifact = Artifact("x.epub", 0, path, 0)
     with pytest.raises(WebnovelError):
         client.download_epub(artifact, tmp_path / "out.epub")
 
@@ -642,7 +642,7 @@ def test_a_restarting_lncrawl_is_worth_retrying(
             return httpx.Response(200, json={"token": "t"})
         return httpx.Response(status)
 
-    artifact = Artifact("n", "epub", "x.epub", 0, "novels/x.epub", 0)
+    artifact = Artifact("x.epub", 0, "novels/x.epub", 0)
     down = _client(lambda request: httpx.Response(status))
     for call in (
         lambda: down.job("j"),

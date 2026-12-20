@@ -32,9 +32,7 @@ export class ChapterFlow {
         // the reader has rested at the edge this long, so a fast fling stops at the end of a
         // chapter (with the hint showing) instead of running into the next one; resetMs: a pause
         // this long starts the count again; cooldownMs: ignore input after a chapter change.
-        this.#options = {
-            overscrollPx: 160, settleMs: 300, resetMs: 1500, cooldownMs: 450, ...options,
-        }
+        this.#options = options
         this.#hint = document.getElementById('chapter-hint')
         this.#label = this.#hint.querySelector('.ch-label')
         this.#hint.addEventListener('pointerenter', () => { this.#hovered = true; this.#render() })
@@ -60,7 +58,7 @@ export class ChapterFlow {
 
     /** New layout.chapterFlow numbers (saved in the bar editor). */
     setOptions(options) {
-        this.#options = { ...this.#options, ...options }
+        this.#options = options
     }
 
     /**

@@ -30,7 +30,7 @@ const percent = fraction => `${Math.round((fraction ?? 0) * 100)}%`
 /** A 0-1 slider with an optional value label. onSeek(fraction, done) runs while dragging
  * (done = false, at most once per frame) and when released (done = true).
  * disabled: the slider shows the value but does nothing when clicked or dragged. */
-function slider({ label, onSeek, showValue = true, format = percent, disabled = false }) {
+function slider({ label, onSeek, showValue = true, disabled = false }) {
     const el = document.createElement('div')
     el.className = 'rb-progress'
     const input = document.createElement('input')
@@ -51,7 +51,7 @@ function slider({ label, onSeek, showValue = true, format = percent, disabled = 
         dragging = true
         const fraction = input.value / 1000
         fill(fraction)
-        if (output) output.textContent = format(fraction)
+        if (output) output.textContent = percent(fraction)
         cancelAnimationFrame(frame)
         frame = requestAnimationFrame(() => onSeek(fraction, false))
     })
@@ -66,7 +66,7 @@ function slider({ label, onSeek, showValue = true, format = percent, disabled = 
             if (dragging) return
             input.value = String(Math.round((fraction ?? 0) * 1000))
             fill(fraction)
-            if (output) output.textContent = format(fraction)
+            if (output) output.textContent = percent(fraction)
         },
     }
 }

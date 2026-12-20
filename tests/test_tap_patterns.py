@@ -15,6 +15,7 @@ from tests.conftest import make_chapter_epub, upload
 def test_parse_pads_rows_and_trims_blank_edges() -> None:
     assert tap_patterns.parse("\n\nLL  RR\nL R\n\n") == ["LL  RR", "L R   "]
     assert tap_patterns.parse("lr") == ["LR"]  # letters are case-insensitive
+    assert tap_patterns.parse("ß\nL") == ["SS", "L "]  # a capital can be longer than its letter
 
 
 @pytest.mark.parametrize("text", ["", "   \n \n", "L" * 65, "L\n" * 65])

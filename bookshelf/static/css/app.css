@@ -457,9 +457,9 @@ textarea.input { height: auto; min-height: 120px; padding: 10px 12px; line-heigh
   box-shadow: 0 2px 6px rgb(0 0 0 / 0.25);
 }
 .badge-done { background: var(--accent); color: var(--on-accent); }
-/* a series grouped into one card: the books before it peek out behind its cover */
-/* The newest cover sits at the top right, the older ones behind it step down and to the left.
-   The frame keeps the size of a plain card, so titles stay aligned in the grid. */
+.badge-device { background: rgb(255 255 255 / 0.92); color: #1c1b19; }
+/* A series grouped into one card: the newest cover sits at the top right, the older ones behind it
+   step down and to the left. The frame keeps the size of a plain card, so titles stay aligned. */
 .cover-frame.is-stack {
   --stack-room: calc(var(--stack-step) * 2);
   isolation: isolate;
@@ -505,7 +505,6 @@ textarea.input { height: auto; min-height: 120px; padding: 10px 12px; line-heigh
   font-size: 12px; line-height: 1.3;
 }
 .series-card-title b { font-weight: 700; }
-.badge-device { background: rgb(255 255 255 / 0.92); color: #1c1b19; }
 
 /* ---------- Grid ---------- */
 
@@ -536,7 +535,6 @@ textarea.input { height: auto; min-height: 120px; padding: 10px 12px; line-heigh
 .section-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 14px; }
 .section-head .section-title { margin-bottom: 0; }
 .hscroll-dots { display: flex; gap: 6px; }
-.hscroll-dots[hidden] { display: none; }
 .hscroll-dot {
   width: 16px; height: 6px; padding: 0; border: 0; border-radius: 99px;
   background: var(--border); cursor: pointer; transition: background 0.15s, width 0.15s;
@@ -572,7 +570,6 @@ textarea.input { height: auto; min-height: 120px; padding: 10px 12px; line-heigh
 }
 .continue-card:hover { border-color: color-mix(in srgb, var(--accent) 45%, var(--border)); }
 .continue-cover { width: 62px; flex: none; align-self: flex-start; border-radius: 5px; }
-.continue-info { color: inherit; text-decoration: none; }
 /* the cover opens the reader; the round book icon says so on hover (always shown on touch) */
 .cover-read {
   position: absolute; inset: 0; margin: auto;
@@ -865,12 +862,12 @@ code:not(.copy-value) { padding: 1px 6px; border-radius: 6px; background: var(--
   .dialog-foot {
     position: sticky;
     bottom: 0;
+    flex-wrap: wrap;
     margin: 4px -16px 0;
     padding: 12px 16px calc(12px + env(safe-area-inset-bottom));
     border-top: 1px solid var(--border);
     background: var(--surface);
   }
-  .dialog-foot { flex-wrap: wrap; }
   .dialog-foot .btn { flex: 1; }
   .progress-finished { margin-right: 0; }
   .stat-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
@@ -881,13 +878,10 @@ code:not(.copy-value) { padding: 1px 6px; border-radius: 6px; background: var(--
   .upload-panel { right: 16px; bottom: 16px; }
 }
 
-/* Phones: the word "Bookshelf" goes first, so up to five nav links, Scan and Upload fit. */
 @media (max-width: 520px) {
+  /* without the name, up to five nav links, Scan and Upload fit */
   .brand span { display: none; }
   .nav a { padding: 8px; }
-}
-
-@media (max-width: 520px) {
   .grid { grid-template-columns: repeat(auto-fill, minmax(100px, 1fr)); gap: 22px 12px; }
   .book-title { font-size: 13px; }
   .book-author { font-size: 12px; }
@@ -985,10 +979,10 @@ code:not(.copy-value) { padding: 1px 6px; border-radius: 6px; background: var(--
 .howto.advanced { margin-top: 4px; }
 .howto.advanced .form { margin: 12px 0; }
 
-/* Web novels: long source URLs wrap instead of widening the card on phones */
-.webnovel-item a.mono { overflow-wrap: anywhere; }
+/* ---------- Web novels ---------- */
+
 .webnovel-list { display: grid; gap: 16px; }
-.webnovel-item { min-width: 0; overflow-wrap: anywhere; }
+.webnovel-item { min-width: 0; overflow-wrap: anywhere; } /* long source URLs */
 .webnovel-log-list { display: grid; gap: 6px; margin: 8px 0 0; padding: 0; list-style: none; }
 /* Bookshelf's own lines are plain; text from the web-novel server is quoted in a box */
 .log-crawler { margin-left: 12px; padding: 8px 10px; border-left: 3px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-2); }

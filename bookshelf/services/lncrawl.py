@@ -10,7 +10,9 @@ Contract verified live against lncrawl 4.14.0.
 
 from __future__ import annotations
 
+import contextlib
 import threading
+from collections.abc import Iterator
 from dataclasses import dataclass
 from enum import IntEnum
 from pathlib import Path
@@ -48,6 +50,27 @@ def _status_error(status: int, message: str) -> WebnovelError:
     return WebnovelError(message)
 
 
+@contextlib.contextmanager
+def _http_errors(what: str, failure: str) -> Iterator[None]:
+    """Raise httpx's errors as ``WebnovelError``s. ``what`` names the request in the message when
+    the server rejects it, ``failure`` is the message when it can't be reached."""
+    import httpx
+
+    try:
+        yield
+    except ValueError as exc:  # not JSON
+        raise WebnovelError("The web-novel server sent an unexpected reply.") from exc
+    except httpx.HTTPStatusError as exc:
+        status = exc.response.status_code
+        raise _status_error(
+            status, f"The web-novel server rejected the {what} ({status})."
+        ) from exc
+    except httpx.ReadTimeout as exc:
+        raise WebnovelNoAnswer("The web-novel server did not answer in time.") from exc
+    except httpx.HTTPError as exc:
+        raise WebnovelUnavailable(f"{failure}: {exc}.") from exc
+
+
 class JobStatus(IntEnum):
     PENDING = 0
     RUNNING = 1
@@ -78,12 +101,10 @@ def _field(data: Any, key: str) -> Any:
 class Job:
     """A crawl/render job. ``novel_id`` is only set once a fetch job has succeeded."""
 
-    id: str
     status: JobStatus
     progress: int
     done: bool
     error: str
-    title: str
     novel_id: str | None
 
     @classmethod
@@ -94,12 +115,10 @@ class Job:
         except (KeyError, ValueError):
             status = JobStatus.FAILED
         return cls(
-            id=data.get("id", ""),
             status=status,
             progress=_to_int(data.get("progress")),
             done=bool(data.get("is_done")),
             error=data.get("error") or extra.get("failure_detail") or "",
-            title=data.get("job_title", ""),
             novel_id=extra.get("novel_id"),
         )
 
@@ -108,8 +127,6 @@ class Job:
 class Artifact:
     """A produced file for a novel. ``output_file`` is the path under ``/static/``."""
 
-    novel_id: str
-    fmt: str
     file_name: str
     file_size: int
     output_file: str
@@ -118,8 +135,6 @@ class Artifact:
     @classmethod
     def from_json(cls, data: dict[str, Any]) -> Artifact:
         return cls(
-            novel_id=data.get("novel_id", ""),
-            fmt=data.get("format", ""),
             file_name=data.get("file_name", ""),
             file_size=_to_int(data.get("file_size")),
             output_file=data.get("output_file", ""),
@@ -194,23 +209,10 @@ class WebnovelClient:
     # -- low level ----------------------------------------------------------------------------
 
     def _json(self, method: str, path: str, payload: dict[str, Any] | None = None) -> Any:
-        import httpx
-
-        try:
+        with _http_errors("request", "Could not reach the web-novel server"):
             resp = self._http.request(method, path, json=payload)
             resp.raise_for_status()
             return resp.json()
-        except ValueError as exc:  # not JSON
-            raise WebnovelError("The web-novel server sent an unexpected reply.") from exc
-        except httpx.HTTPStatusError as exc:
-            status = exc.response.status_code
-            raise _status_error(
-                status, f"The web-novel server rejected the request ({status})."
-            ) from exc
-        except httpx.ReadTimeout as exc:
-            raise WebnovelNoAnswer("The web-novel server did not answer in time.") from exc
-        except httpx.HTTPError as exc:
-            raise WebnovelUnavailable(f"Could not reach the web-novel server: {exc}.") from exc
 
     # -- submitting jobs ----------------------------------------------------------------------
 
@@ -260,29 +262,15 @@ class WebnovelClient:
 
     def _login_token(self) -> str:
         """A short-lived login token for the one endpoint (``/static``) that needs it."""
-        import httpx
-
-        try:
-            resp = self._http.post(
-                "/api/auth/login", json={"email": self._username, "password": self._password}
-            )
+        login = {"email": self._username, "password": self._password}
+        with _http_errors("sign-in", "Could not sign in to the web-novel server"):
+            resp = self._http.post("/api/auth/login", json=login)
             resp.raise_for_status()
             return str(_field(resp.json(), "token"))
-        except ValueError as exc:  # not JSON
-            raise WebnovelError("The web-novel server sent an unexpected reply.") from exc
-        except httpx.HTTPStatusError as exc:
-            status = exc.response.status_code
-            raise _status_error(
-                status, f"The web-novel server rejected the sign-in ({status})."
-            ) from exc
-        except httpx.HTTPError as exc:
-            raise WebnovelUnavailable(f"Could not sign in to the web-novel server: {exc}.") from exc
 
-    def download_epub(self, artifact: Artifact, dest: Path) -> Path:
+    def download_epub(self, artifact: Artifact, dest: Path) -> None:
         """Stream the EPUB to ``dest``. The /static guard reads the token from the query
         string (the Authorization header is ignored there), so a login token is passed."""
-        import httpx
-
         dest.parent.mkdir(parents=True, exist_ok=True)
         # The path comes from the server's reply and goes next to a login token: only a plain
         # relative path is followed, and never a redirect (which would carry the token along).
@@ -296,12 +284,15 @@ class WebnovelClient:
             raise WebnovelError("The web-novel server sent an unexpected file path.")
         token = self._login_token()
         try:
-            with self._http.stream(
-                "GET",
-                f"/static/{artifact.output_file}",
-                params={"token": token},
-                follow_redirects=False,
-            ) as resp:
+            with (
+                _http_errors("download", "Could not download the EPUB"),
+                self._http.stream(
+                    "GET",
+                    f"/static/{artifact.output_file}",
+                    params={"token": token},
+                    follow_redirects=False,
+                ) as resp,
+            ):
                 resp.raise_for_status()
                 limit = self._max_download_bytes
                 written = 0
@@ -314,15 +305,6 @@ class WebnovelClient:
         except WebnovelError:
             dest.unlink(missing_ok=True)
             raise
-        except httpx.HTTPStatusError as exc:
-            dest.unlink(missing_ok=True)
-            status = exc.response.status_code
-            raise _status_error(
-                status, f"The web-novel server rejected the download ({status})."
-            ) from exc
-        except httpx.HTTPError as exc:
-            dest.unlink(missing_ok=True)
-            raise WebnovelUnavailable(f"Could not download the EPUB: {exc}.") from exc
         finally:
             # A login may have set a cookie. The client lives on, and once that cookie expired
             # it could get in the way of the password.
@@ -330,4 +312,3 @@ class WebnovelClient:
         if artifact.file_size and dest.stat().st_size != artifact.file_size:
             dest.unlink(missing_ok=True)
             raise WebnovelError("The downloaded EPUB was incomplete; try again.")
-        return dest

@@ -1,7 +1,8 @@
 // Top and bottom bars built from config.layout, with auto-hide and tap zones, and the two
 // status lines (layout.statusTop / statusBottom): thin, always-on text strips between the bars
-// and the book, for a clock or page numbers while the bars are hidden. The book is inset by
-// their height; when the bars show, the lines move along with them, so they stay in sight.
+// and the book, for a clock or page numbers while the bars are hidden. They take no room from
+// the book (see reader.css). When the bars show, the lines move along with them, so they stay in
+// sight.
 import { layoutItems, warn } from './config.js'
 import { create, isRepeatable } from './elements/index.js'
 import { TapMap, findPattern } from './tap-pattern.js'
@@ -29,7 +30,7 @@ const immersiveContext = () =>
 export class Bars {
     #bars
     #lines
-    #showLines = 'always' // or 'fullscreen': only while the browser chrome is gone
+    #showLines // 'always' or 'fullscreen' (only while the browser chrome is gone)
     #items = []
     #options
     #timer = null
@@ -39,7 +40,6 @@ export class Bars {
     constructor(ctx, layout) {
         this.#ctx = ctx
         ctx.bars = this // elements (e.g. the progress popover) reach the bars through ctx
-        this.#options = { enabled: true, delayMs: 3500, tapZone: 0.18, ...layout.autohide }
         // the tap on the switch is the gesture that full screen needs
         ctx.prefs.addEventListener('change', ({ detail }) => {
             if (!detail.keys.includes('fullScreen')) return
@@ -62,18 +62,15 @@ export class Bars {
         for (const bar of Object.values(this.#bars)) heights.observe(bar)
         for (const line of Object.values(this.#lines)) {
             // a tap on a status line works like one at the screen edge: the bars come and go
-            line?.addEventListener('click', e => {
+            line.addEventListener('click', e => {
                 if (!e.target.closest('a[href], button, input, select')) this.toggle()
             })
         }
-        // Once we have actually entered full screen, never auto-request again: the browser shows
-        // its "exit full screen" toast on each successful entry, so one per reading session is the
-        // most we allow. If the reader leaves full screen (the button, Esc, a swipe), it stays out.
         document.addEventListener('fullscreenchange', () => {
             if (document.fullscreenElement) this.#immersiveDone = true
             this.#applyLines()
         })
-        matchMedia('(display-mode: fullscreen)').addEventListener?.('change', () => this.#applyLines())
+        matchMedia('(display-mode: fullscreen)').addEventListener('change', () => this.#applyLines())
         this.#build(layout)
         for (const bar of Object.values(this.#bars)) {
             // keep the bars up while the pointer or keyboard focus is on them
@@ -86,12 +83,12 @@ export class Bars {
     }
 
     #build(layout) {
-        this.#showLines = layout.status?.show === 'fullscreen' ? 'fullscreen' : 'always'
+        this.#options = layout.autohide
+        this.#showLines = layout.status.show
         // The bars first: a single-use element that a bar already shows is left out of the
         // status lines (default lines merged with an older custom bar layout could repeat it).
         const placed = new Set()
         for (const [name, bar] of Object.entries({ ...this.#bars, ...this.#lines })) {
-            if (!bar) continue
             const line = name in this.#lines
             const entries = layoutItems(layout[name])
                 .filter(({ id }) => !(line && placed.has(id) && !isRepeatable(id)))
@@ -109,35 +106,31 @@ export class Bars {
         this.#applyLines()
     }
 
-    /** Show the status lines that have elements (in full screen only, if so chosen) and inset
-     *  the book by their height (body classes, see reader.css). */
+    /** Show the status lines that have elements (in full screen only, if so chosen). The body
+     *  classes keep other overlays clear of them (see reader.css). */
     #applyLines() {
         const allowed = this.#showLines === 'always' || inFullScreen()
         for (const [name, line] of Object.entries(this.#lines)) {
-            if (!line) continue
             const shown = allowed && line.childElementCount > 0
             line.hidden = !shown
             document.body.classList.toggle(name === 'statusTop' ? 'has-status-top' : 'has-status-bottom', shown)
         }
     }
 
-    /** Replace both bars with a new layout (saved in the bar editor), keeping the position. */
+    /** Replace the bars and lines with a new layout from the bar editor, keeping the position. */
     rebuild(layout, location) {
         for (const item of this.#items) item.destroy?.()
         this.#items = []
-        for (const bar of [...Object.values(this.#bars), ...Object.values(this.#lines)]) bar?.replaceChildren()
-        this.#options = { enabled: true, delayMs: 3500, tapZone: 0.18, ...layout.autohide }
+        for (const bar of [...Object.values(this.#bars), ...Object.values(this.#lines)]) bar.replaceChildren()
         this.#build(layout)
         if (location) this.update(location)
         this.show(false)
     }
 
-    /** Go immersive once: enter full screen on the first tap that leaves the bars hidden (turning a
-     *  page, or hiding the bars), then stay there — the bars just overlay the reader when shown, so
-     *  there is no exit/re-enter churn and the browser's full-screen toast appears at most once.
-     *  Entering needs a recent gesture (a tap gives it; the load-time auto-hide does not, which is
-     *  harmless — a failed request shows no toast, and the next tap tries again). Only with the
-     *  setting on, and on touch devices (immersiveContext). */
+    /** Enter full screen on the first tap that leaves the bars hidden, at most once per session: the
+     *  browser shows its "exit full screen" message on every entry, and a reader who left full
+     *  screen wants to stay out. It needs a recent tap; without one (the first auto-hide) the
+     *  request fails silently and the next tap tries again. */
     #goImmersive() {
         if (!this.#ctx.prefs.get('fullScreen') || !immersiveContext()) return
         if (this.#immersiveDone || document.fullscreenElement) return
@@ -161,7 +154,6 @@ export class Bars {
     show(autoHide = true) {
         this.#measure()
         document.body.classList.add('bars-visible')
-        // The bars overlay the reader; we stay in full screen (no exit) to avoid repeat toasts.
         clearTimeout(this.#timer)
         if (autoHide) this.#scheduleHide()
     }
@@ -171,7 +163,7 @@ export class Bars {
         if (this.#ctx.panels.open && !this.#ctx.panels.docked) return
         if (Object.values(this.#bars).some(bar => bar.contains(document.activeElement))) return
         document.body.classList.remove('bars-visible')
-        this.#goImmersive() // back to reading: enter full screen once
+        this.#goImmersive()
     }
 
     toggle() {
@@ -185,25 +177,19 @@ export class Bars {
         this.#timer = setTimeout(() => this.hide(), this.#options.delayMs)
     }
 
-    /** The tap grid of the chosen pattern (a missing or broken choice uses the default). */
-    tapMap() {
-        const { config, prefs } = this.#ctx
-        return new TapMap(findPattern(config, prefs.get('tapPattern'))?.rows)
-    }
-
     /**
-     * A tap at viewport position (x, y). Top/bottom zones toggle the bars; in page mode the
-     * left/right thirds turn pages; anything else hides the bars again. A tap that leaves the bars
-     * hidden enters full screen if that setting is on (#goImmersive).
+     * A tap at viewport position (x, y). In page mode the chosen tap pattern decides; in scroll
+     * mode the top and bottom zones toggle the bars and anything else hides them.
      */
     tap(x, y) {
-        const zone = Number(this.#options.tapZone) || 0.18
-        const height = innerHeight
-        if (!this.#ctx.engine.scrolled) {
-            const action = this.tapMap().actionAt(x / innerWidth, y / height)
+        const { config, engine, prefs } = this.#ctx
+        const zone = this.#options.tapZone
+        if (!engine.scrolled) {
+            const pattern = new TapMap(findPattern(config, prefs.get('tapPattern'))?.rows)
+            const action = pattern.actionAt(x / innerWidth, y / innerHeight)
             // letters not listed here are reserved for future actions and do nothing
             ACTIONS[action]?.(this, this.#ctx)
-        } else if (y < height * zone || y > height * (1 - zone)) {
+        } else if (y < innerHeight * zone || y > innerHeight * (1 - zone)) {
             this.toggle()
         } else if (this.visible) {
             this.hide()

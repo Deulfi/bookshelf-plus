@@ -224,15 +224,7 @@ def _naming_preview(db: DB, user: User, pattern: str, book_id: int | None = None
     if book_id is not None:
         book = db.scalar(select(Book).where(Book.user_id == user.id, Book.id == book_id))
         if book is not None:
-            fields = naming.BookFields(
-                title=book.title,
-                author=book.author,
-                series=book.series,
-                series_index=book.series_index,
-                language=book.language,
-                publisher=book.publisher,
-                original_filename=book.original_filename,
-            )
+            fields = naming.BookFields.of(book)
             fmt = book.format
     try:
         naming.validate(pattern)

@@ -46,19 +46,13 @@ function fromConfig(config) {
         lists[bar] = lists[bar].filter(item => isRepeatable(item.id) || !inBars.has(item.id))
     return {
         ...lists,
-        status: { show: 'always', ...config.status },
-        autohide: { enabled: true, delayMs: 3500, tapZone: 0.18, ...config.autohide },
-        chapterFlow: { overscrollPx: 160, ...config.chapterFlow },
+        status: { ...config.status },
+        autohide: { ...config.autohide },
+        chapterFlow: { ...config.chapterFlow },
     }
 }
 
-/** Icons from a <template> of `<span data-icon="name"><svg …></span>` (reader-icons). */
 let editors = 0 // ids of form fields must stay unique when the settings page mounts two editors
-export function iconsFrom(template) {
-    const map = new Map([...(template?.content.children ?? [])]
-        .map(el => [el.dataset.icon, el.firstElementChild]))
-    return name => map.get(name)?.cloneNode(true) ?? null
-}
 
 /**
  * Mount the editor in `root`.
@@ -80,7 +74,7 @@ export async function mountLayoutEditor(root, {
     const instance = ++editors
     let elements = new Map() // id -> catalog entry
     let layout // { top: [{id, ...options}], bottom, statusTop, statusBottom, status, autohide, chapterFlow }
-    let limits = {}
+    let limits // allowed ranges of the numbers under Behaviour
     let openOptions = null // { bar, index } of the chip whose options are shown
     let dirty = false
     let expanded = !compact
@@ -248,6 +242,7 @@ export async function mountLayoutEditor(root, {
         )
     }
 
+    /** Like `changed`, but without rendering the form the user is typing in again. */
     function markDirty() {
         dirty = true
         const button = saveButton ?? root.querySelector('.le-actions .btn-primary')
@@ -292,10 +287,9 @@ export async function mountLayoutEditor(root, {
 
     function behaviour() {
         const { autohide, chapterFlow } = layout
-        const range = (section, key, fallback) => limits[section]?.[key] ?? fallback
-        const [delayMin, delayMax] = range('autohide', 'delayMs', [500, 60000])
-        const [zoneMin, zoneMax] = range('autohide', 'tapZone', [0.05, 0.5])
-        const [overMin, overMax] = range('chapterFlow', 'overscrollPx', [20, 2000])
+        const [delayMin, delayMax] = limits.autohide.delayMs
+        const [zoneMin, zoneMax] = limits.autohide.tapZone
+        const [overMin, overMax] = limits.chapterFlow.overscrollPx
         const uid = compact ? `le-${instance}` : 'le-reader'
         const number = (section, key, scale = 1) => e => {
             const value = Number(e.target.value) * scale
@@ -305,7 +299,7 @@ export async function mountLayoutEditor(root, {
             ontoggle: e => { behaviourOpen = e.target.open } },
             h('summary', {}, 'Behaviour'),
             h('label', { class: 'le-option le-option-inline' },
-                h('input', { type: 'checkbox', checked: autohide.enabled !== false,
+                h('input', { type: 'checkbox', checked: autohide.enabled,
                     onchange: e => { autohide.enabled = e.target.checked; markDirty() } }),
                 'Hide the bars automatically'),
             h('div', { class: 'le-option' }, h('label', { for: `${uid}-status` }, 'Show the status lines'),
@@ -315,18 +309,18 @@ export async function mountLayoutEditor(root, {
                     h('option', { value: 'fullscreen', selected: layout.status.show === 'fullscreen' }, 'In full screen'))),
             h('div', { class: 'le-option' }, h('label', { for: `${uid}-delay` }, 'Hide after (seconds)'),
                 h('input', { class: 'input', id: `${uid}-delay`, type: 'number', min: delayMin / 1000, max: delayMax / 1000, step: 0.5,
-                    value: (autohide.delayMs ?? 3500) / 1000, oninput: number('autohide', 'delayMs', 1000) })),
+                    value: autohide.delayMs / 1000, oninput: number('autohide', 'delayMs', 1000) })),
             h('div', { class: 'le-option' }, h('label', { for: `${uid}-zone` }, 'Tap area at the top and bottom (% of the screen)'),
                 h('input', { class: 'input', id: `${uid}-zone`, type: 'number', min: zoneMin * 100, max: zoneMax * 100, step: 1,
-                    value: Math.round((autohide.tapZone ?? 0.18) * 100),
-                    oninput: e => { number('autohide', 'tapZone', 0.01)(e); onTapZone?.(layout.autohide.tapZone) },
-                    onfocus: () => onTapZone?.(layout.autohide.tapZone ?? 0.18),
+                    value: Math.round(autohide.tapZone * 100),
+                    oninput: e => { number('autohide', 'tapZone', 0.01)(e); onTapZone?.(autohide.tapZone) },
+                    onfocus: () => onTapZone?.(autohide.tapZone),
                     onblur: () => onTapZone?.(null) })),
             h('div', { class: 'le-option' }, h('label', { for: `${uid}-over` }, 'Scroll distance past a chapter end to load the next one (px)'),
                 h('input', { class: 'input', id: `${uid}-over`, type: 'number', min: overMin, max: overMax, step: 10,
-                    value: chapterFlow.overscrollPx ?? 160,
-                    oninput: e => { number('chapterFlow', 'overscrollPx')(e); onScrollDistance?.(layout.chapterFlow.overscrollPx) },
-                    onfocus: () => onScrollDistance?.(layout.chapterFlow.overscrollPx ?? 160),
+                    value: chapterFlow.overscrollPx,
+                    oninput: e => { number('chapterFlow', 'overscrollPx')(e); onScrollDistance?.(chapterFlow.overscrollPx) },
+                    onfocus: () => onScrollDistance?.(chapterFlow.overscrollPx),
                     onblur: () => onScrollDistance?.(null) })),
         )
     }
@@ -510,7 +504,7 @@ export async function mountLayoutEditor(root, {
         await loadPlugins(data.plugins ?? [])
         elements = new Map(catalog().map(entry => [entry.id, entry]))
         layout = fromConfig(data.layout)
-        limits = data.limits ?? {}
+        limits = data.limits
         render()
     } catch (error) {
         console.error(error)

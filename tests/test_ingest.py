@@ -13,6 +13,7 @@ from bookshelf.config import Settings
 from bookshelf.db import init_database
 from bookshelf.models import User
 from bookshelf.services import library as library_service
+from bookshelf.services.naming import DEFAULT_PATTERN, BookFields, render
 from bookshelf.storage import Storage
 
 from .conftest import make_epub
@@ -150,9 +151,10 @@ def test_metadata_move_never_overwrites_another_book(env):
     assert (ingest / book_b.file_path).is_file()
 
 
-def test_layout_is_one_folder_per_book_like_audiobookshelf(env):
-    _, storage, _, _ = env
-    path = storage.schema_relative_path
+def test_layout_is_one_folder_per_book_like_audiobookshelf():
+    def path(author, series, title, fmt, index=None):
+        return render(DEFAULT_PATTERN, BookFields(title, author, series, index), fmt)
+
     assert path("Ann Leckie", "Imperial Radch", "Ancillary Sword", "epub", 2.0) == (
         "Ann Leckie/Imperial Radch/Vol 2 - Ancillary Sword/Ancillary Sword.epub"
     )
@@ -168,9 +170,9 @@ def test_layout_is_one_folder_per_book_like_audiobookshelf(env):
     assert path("F. Herbert", "Dune", "Dune", "epub", 1) == "F. Herbert/Dune/Vol 1 - Dune/Dune.epub"
 
 
-def test_path_segments_cannot_escape_the_library(env):
-    _, storage, _, _ = env
-    relative = storage.schema_relative_path("..", ".", "../../evil", "epub")
+def test_path_segments_cannot_escape_the_library():
+    fields = BookFields(title="../../evil", author="..", series=".")
+    relative = render(DEFAULT_PATTERN, fields, "epub")
     assert ".." not in relative.split("/")
     assert not relative.startswith("/")
 

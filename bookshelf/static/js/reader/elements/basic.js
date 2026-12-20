@@ -110,19 +110,8 @@ export const settings = panelButton('settings', 'Reader settings', 'settings', '
     'Opens the panel for font, layout, theme and sync settings')
 export const barEditor = panelButton('bar-editor', 'Bar editor', 'layout', 'bars',
     'Opens a panel to arrange the top and bottom bars right in the reader')
-export const search = {
-    id: 'search',
-    label: 'Search',
-    description: 'Opens a panel beside the text to search the book or the current chapter',
-    icon: 'search',
-    options: [showLabel],
-    create: (ctx, o) => ({
-        el: ctx.ui.button(ctx, {
-            icon: o.icon || 'search', label: o.label || 'Search', showLabel: o.showLabel,
-            onClick: () => ctx.panels.toggle('search'),
-        }),
-    }),
-}
+export const search = panelButton('search', 'Search', 'search', 'search',
+    'Opens a panel beside the text to search the book or the current chapter')
 
 export const themeToggle = {
     id: 'theme-toggle',

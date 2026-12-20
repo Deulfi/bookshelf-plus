@@ -13,7 +13,7 @@ import threading
 from collections.abc import Callable
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import BinaryIO
 from urllib.parse import urlsplit
 
 from sqlalchemy import select
@@ -326,7 +326,7 @@ class WebnovelImports:
         db: Session,
         record: WebnovelImport,
         filename: str,
-        handle: Any,
+        handle: BinaryIO,
     ) -> None:
         user = db.get(User, record.user_id)
         try:
@@ -350,7 +350,7 @@ class WebnovelImports:
         db: Session,
         record: WebnovelImport,
         filename: str,
-        handle: Any,
+        handle: BinaryIO,
         path: Path,
     ) -> None:
         book = db.get(Book, record.book_id)
@@ -455,7 +455,7 @@ _STAGE_LABELS = {
 
 def _running_message(record: WebnovelImport, job: Job) -> str:
     what = _STAGE_LABELS.get(record.stage, "Building the EPUB")
-    return f"{what}… {job.progress}%"[:500]
+    return f"{what}… {job.progress}%"
 
 
 def _finish(db: Session, record: WebnovelImport, message: str) -> None:

@@ -15,7 +15,7 @@ const READ_TIMEOUT = 10_000
 const DEVICE_KEY = 'bookshelf-reader-device'
 
 /** A stable id for this browser, so other devices' updates can be told from our own. */
-export function deviceId() {
+function deviceId() {
     try {
         let id = localStorage.getItem(DEVICE_KEY)
         if (!id) {

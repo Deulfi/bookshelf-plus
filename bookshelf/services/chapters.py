@@ -25,7 +25,7 @@ from ..models import Book
 from ..positions import is_xpointer, spine_index
 from ..storage import Storage
 from .metadata.base import read_member
-from .metadata.epub import NS, _package_path
+from .metadata.epub import NS, package_path
 
 _NCX = "{http://www.daisy.org/z3986/2005/ncx/}"
 _NCX_TYPE = "application/x-dtbncx+xml"
@@ -248,16 +248,21 @@ def position_at(outline: Outline, fraction: float) -> str:
     return xpointer(index, section.path_at(outline.share_in(index, fraction)))
 
 
+def _path_in_file(progress: str) -> str:
+    """The element path of an XPointer inside its spine file ("/div/p[3]")."""
+    return progress.partition("]/body")[2]
+
+
 def fraction_of(outline: Outline, progress: str | None) -> float | None:
     """Book fraction (0–1) at a KOReader XPointer, or None for other position formats and
     positions past the end of the book. Used when a book's file is replaced: the position
     still fits the new file, but the percentage saved with it was measured on the old one."""
-    if not progress or not is_xpointer(progress):
+    if not is_xpointer(progress):
         return None
     index = spine_index(progress)
     if index is None or index >= outline.spine_length:
         return None
-    path = progress.split("]/body", 1)[1] if "]/body" in progress else ""
+    path = _path_in_file(progress)
     section = outline.section(index) if path.strip("/") else None
     order = section.order_of(path) if section else None
     share = section.share(order) if section and order else 0.0
@@ -303,29 +308,26 @@ def _has_anchors(outline: Outline, index: int) -> bool:
 def _order_in(outline: Outline, index: int, progress: str | None) -> int | None:
     """Block order of an XPointer position inside spine item ``index``, when that file holds
     anchored TOC entries (otherwise None: the file's first entry is good enough)."""
-    if not progress or not progress.startswith("/body/DocFragment["):
-        return None
-    if not _has_anchors(outline, index):
+    if not is_xpointer(progress) or not _has_anchors(outline, index):
         return None
     section = outline.section(index)
     if section is None:
         return None
-    path = progress.split("]/body", 1)[1] if "]/body" in progress else ""
-    order = section.order_of(path)
+    order = section.order_of(_path_in_file(progress))
     return 0 if order is None else order
 
 
 def _anchor_order(outline: Outline, index: int, number: int) -> int:
     anchor = outline.anchor(number)
     section = outline.section(index) if anchor else None
-    return (section.ids.get(anchor, 0) if section and anchor else 0) or 0
+    return section.ids.get(anchor, 0) if section else 0
 
 
 @lru_cache(maxsize=8)  # a web novel's can take half a megabyte
-def _outline(path: str, _mtime_ns: int, _size: int) -> Outline:
+def _outline(path: str, mtime_ns: int, size: int) -> Outline:
     """Parsed once per file version; web novels can have thousands of TOC entries."""
     with zipfile.ZipFile(path) as archive:
-        opf_path = _package_path(archive)
+        opf_path = package_path(archive)
         base = posixpath.dirname(opf_path)
         package = ET.fromstring(read_member(archive, opf_path))
         manifest = {
@@ -368,7 +370,7 @@ def _outline(path: str, _mtime_ns: int, _size: int) -> Outline:
         tuple(spine_sizes),
         anchors=tuple(fragment for _, _, fragment in kept),
         spine_hrefs=tuple(spine_hrefs),
-        source=(path, _mtime_ns, _size),
+        source=(path, mtime_ns, size),
     )
 
 

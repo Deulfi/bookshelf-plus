@@ -12,21 +12,13 @@ from ..formats import READABLE_FORMATS
 from ..models import Book, User
 from ..services import chapters, library, progress, reading_log, reading_stats, webnovels
 from ..services.library import BookEntry
-from ..services.metadata.base import MAX_COVER_BYTES as MAX_COVER_UPLOAD_BYTES
-from ..services.metadata.base import parse_float
+from ..services.metadata.base import MAX_COVER_BYTES, parse_float
 from ..templating import render
-from ._files import book_file_response, cover_response
+from ._common import book_file_response, cover_response, entry_or_404, next_page_url
 
 router = APIRouter()
 
 PAGE_SIZE = 60  # books per page; more are loaded while scrolling
-
-
-def _entry_or_404(db: DB, user: User, book_id: int) -> BookEntry:
-    entry = library.get_entry(db, user, book_id)
-    if entry is None:
-        raise HTTPException(status_code=404, detail="Book not found.")
-    return entry
 
 
 @router.get("/")
@@ -56,7 +48,6 @@ def library_page(
         user.library_status = status
         db.commit()
     sort = sort if sort in library.SORTS else "recent"
-    page = max(page, 1)
     result = library.find_books(
         db,
         user,
@@ -68,10 +59,7 @@ def library_page(
         limit=PAGE_SIZE,
         offset=(page - 1) * PAGE_SIZE,
     )
-    next_url = None
-    if result.has_more:
-        url = request.url.include_query_params(page=page + 1)
-        next_url = f"{url.path}?{url.query}"
+    next_url = next_page_url(request, result, page)
 
     is_htmx = (
         request.headers.get("HX-Request") == "true"
@@ -207,7 +195,7 @@ def _render_book(
         progress_error=progress_error,
         replace_error=replace_error,
         link_error=link_error,
-        sessions=_sessions(request, db, storage, user, entry.book, page=sessions_page),
+        sessions=_sessions(request, db, storage, entry.book, page=sessions_page),
     )
 
 
@@ -219,7 +207,6 @@ def _sessions(
     request: Request,
     db: DB,
     storage: AppStorage,
-    user: User,
     book: Book,
     *,
     page: int,
@@ -259,7 +246,7 @@ def book_page(
     book_id: int,
     sessions_page: int = 1,
 ) -> Response:
-    entry = _entry_or_404(db, user, book_id)
+    entry = entry_or_404(db, user, book_id)
     return _render_book(request, db, storage, user, entry, sessions_page=sessions_page)
 
 
@@ -274,10 +261,10 @@ def book_sessions(
     per_page: int | None = None,
 ) -> Response:
     """Another page of the book page's reading session log (htmx). ``per_page`` is remembered."""
-    book = _entry_or_404(db, user, book_id).book
+    book = entry_or_404(db, user, book_id).book
     if per_page not in SESSION_PAGE_SIZES:
         per_page = None
-    sessions = _sessions(request, db, storage, user, book, page=page, per_page=per_page)
+    sessions = _sessions(request, db, storage, book, page=page, per_page=per_page)
     response = render(request, "partials/sessions.html", sessions=sessions)
     if per_page is not None:
         response.set_cookie(
@@ -291,7 +278,7 @@ def delete_session(
     db: DB, user: CurrentUser, book_id: int, session_id: int, page: Annotated[int, Form()] = 1
 ) -> Response:
     """Delete a web reader session (and its time in the statistics)."""
-    book = _entry_or_404(db, user, book_id).book
+    book = entry_or_404(db, user, book_id).book
     if not reading_log.delete_session(db, user.id, book.partial_md5, session_id):
         raise HTTPException(status_code=404, detail="Session not found.")
     return RedirectResponse(
@@ -305,7 +292,7 @@ def chapter_list(
 ) -> Response:
     """The chapters to pick from in the progress dialog (htmx). Not part of the book page: web
     novels have thousands."""
-    outline = chapters.outline_of(storage, _entry_or_404(db, user, book_id).book)
+    outline = chapters.outline_of(storage, entry_or_404(db, user, book_id).book)
     titles = outline.chapter_titles if outline else []
     return render(request, "partials/chapter_list.html", titles=titles)
 
@@ -323,7 +310,7 @@ def set_progress(
     finished: Annotated[str, Form()] = "",
 ) -> Response:
     """Set the reading progress by hand (book page dialog). ``finished`` means 100%."""
-    entry = _entry_or_404(db, user, book_id)
+    entry = entry_or_404(db, user, book_id)
     try:
         if finished:
             progress.set_manual_progress(db, storage, entry.book, percent=100)
@@ -346,7 +333,7 @@ def set_progress(
 @router.post("/books/{book_id}/progress/delete")
 def delete_progress(db: DB, user: CurrentUser, book_id: int) -> Response:
     """Forget the reading progress (the book becomes unread)."""
-    entry = _entry_or_404(db, user, book_id)
+    entry = entry_or_404(db, user, book_id)
     progress.delete_book_progress(db, entry.book)
     return RedirectResponse(f"/books/{book_id}", status_code=303)
 
@@ -367,7 +354,7 @@ def update_book(
     description: Annotated[str, Form()] = "",
     cover: Annotated[UploadFile | None, File()] = None,
 ) -> Response:
-    entry = _entry_or_404(db, user, book_id)
+    entry = entry_or_404(db, user, book_id)
     library.update_metadata(
         db,
         storage,
@@ -381,9 +368,9 @@ def update_book(
         description=description,
     )
     if cover is not None and cover.filename:
-        data = cover.file.read(MAX_COVER_UPLOAD_BYTES + 1)
-        if len(data) > MAX_COVER_UPLOAD_BYTES:
-            entry = _entry_or_404(db, user, book_id)
+        data = cover.file.read(MAX_COVER_BYTES + 1)
+        if len(data) > MAX_COVER_BYTES:
+            entry = entry_or_404(db, user, book_id)
             return _render_book(
                 request, db, storage, user, entry, error="The cover image is too large."
             )
@@ -391,7 +378,7 @@ def update_book(
             try:
                 library.replace_cover(db, storage, entry.book, data)
             except library.LibraryError as exc:
-                entry = _entry_or_404(db, user, book_id)
+                entry = entry_or_404(db, user, book_id)
                 return _render_book(request, db, storage, user, entry, error=str(exc))
     return RedirectResponse(f"/books/{book_id}", status_code=303)
 
@@ -407,7 +394,7 @@ def replace_book_file(
     file: Annotated[UploadFile, File()],
 ) -> Response:
     """Upload a new version of the book's file (book page, "Replace file")."""
-    entry = _entry_or_404(db, user, book_id)
+    entry = entry_or_404(db, user, book_id)
     try:
         library.replace_file(
             db,
@@ -418,7 +405,7 @@ def replace_book_file(
             max_bytes=settings.max_upload_bytes,
         )
     except library.LibraryError as exc:
-        entry = _entry_or_404(db, user, book_id)
+        entry = entry_or_404(db, user, book_id)
         return _render_book(request, db, storage, user, entry, replace_error=str(exc))
     return RedirectResponse(f"/books/{book_id}", status_code=303)
 
@@ -433,7 +420,7 @@ def link_book_source(
     url: Annotated[str, Form()] = "",
 ) -> Response:
     """Link an existing book to a web-novel source (book page, "Link web source")."""
-    entry = _entry_or_404(db, user, book_id)
+    entry = entry_or_404(db, user, book_id)
     try:
         request.app.state.webnovels.link(db, user, entry.book, url)
     except webnovels.WebnovelError as exc:
@@ -445,7 +432,7 @@ def link_book_source(
 def toggle_device_sync(
     db: DB, user: CurrentUser, book_id: int, enabled: Annotated[bool, Form()]
 ) -> Response:
-    entry = _entry_or_404(db, user, book_id)
+    entry = entry_or_404(db, user, book_id)
     library.set_device_sync(db, entry.book, enabled)
     return RedirectResponse(f"/books/{book_id}", status_code=303)
 
@@ -454,7 +441,7 @@ def toggle_device_sync(
 def delete_book(
     request: Request, db: DB, user: CurrentUser, storage: AppStorage, book_id: int
 ) -> Response:
-    entry = _entry_or_404(db, user, book_id)
+    entry = entry_or_404(db, user, book_id)
     try:
         library.delete_book(db, storage, entry.book)
     except library.LibraryError as exc:
@@ -466,9 +453,9 @@ def delete_book(
 def download_book(
     request: Request, db: DB, user: CurrentUser, storage: AppStorage, book_id: int
 ) -> Response:
-    return book_file_response(storage, _entry_or_404(db, user, book_id).book, request)
+    return book_file_response(storage, entry_or_404(db, user, book_id).book, request)
 
 
 @router.get("/books/{book_id}/cover")
 def book_cover(db: DB, user: CurrentUser, storage: AppStorage, book_id: int) -> Response:
-    return cover_response(storage, _entry_or_404(db, user, book_id).book)
+    return cover_response(storage, entry_or_404(db, user, book_id).book)

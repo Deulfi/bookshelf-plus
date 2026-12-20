@@ -26,20 +26,24 @@ SESSION_GAP = 600  # a pause longer than this (seconds) starts a new reading ses
 # --- Writing -----------------------------------------------------------------------------------
 
 
-def _hour_bucket(db: Session, key: tuple[int, str, int]) -> WebReadingTime:
-    """The hour bucket for (user, document, hour), created if needed. Two requests in the same
+def _add_to_hour(
+    db: Session, user_id: int, document: str, at: int, seconds: int, last_read: int
+) -> None:
+    """Add to the bucket of the hour ``at`` is in, created if needed. Two requests in the same
     hour can both find it missing; the one that loses the insert uses the winner's row."""
+    key = (user_id, document, at - at % 3600)
     row = db.get(WebReadingTime, key)
     if row is None:
         try:
             with db.begin_nested():
-                row = WebReadingTime(user_id=key[0], document=key[1], hour=key[2], seconds=0)
+                row = WebReadingTime(user_id=user_id, document=document, hour=key[2], seconds=0)
                 db.add(row)
         except IntegrityError:
             row = db.get(WebReadingTime, key)
             if row is None:
                 raise
-    return row
+    row.seconds += seconds
+    row.last_read = max(row.last_read or 0, last_read)
 
 
 def add_time(
@@ -64,10 +68,7 @@ def add_time(
     if seconds <= 0 or not document:
         return
     now = int(time.time()) if now is None else now
-    key = (user_id, document, now - now % 3600)
-    row = _hour_bucket(db, key)
-    row.seconds += seconds
-    row.last_read = max(row.last_read or 0, now)
+    _add_to_hour(db, user_id, document, now, seconds, last_read=now)
 
     end = fraction if fraction is not None else previous_fraction or 0.0
     session = db.scalars(
@@ -171,10 +172,7 @@ def add_page_events(
                 total_pages=event.total_pages,
             )
         )
-        key = (user_id, document, start - start % 3600)
-        bucket = _hour_bucket(db, key)
-        bucket.seconds += seconds
-        bucket.last_read = max(bucket.last_read or 0, end)
+        _add_to_hour(db, user_id, document, start, seconds, last_read=end)
 
         fraction = min(event.page / event.total_pages, 1.0)
         if not near(session, start, end):

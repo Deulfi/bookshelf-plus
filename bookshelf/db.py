@@ -34,6 +34,11 @@ def utcnow() -> datetime:
     return datetime.now(UTC).replace(tzinfo=None)
 
 
+def from_timestamp(seconds: float) -> datetime:
+    """Unix seconds as naive UTC, like ``utcnow``."""
+    return datetime.fromtimestamp(seconds, UTC).replace(tzinfo=None)
+
+
 def _casefold(value: str | None) -> str | None:
     return value.casefold() if value is not None else None
 

@@ -12,12 +12,13 @@ import sqlite3
 from collections import defaultdict
 from contextlib import closing
 from dataclasses import dataclass
-from datetime import UTC, date, datetime
+from datetime import date, datetime
 from functools import lru_cache
 from pathlib import Path
 from typing import NamedTuple
 from zoneinfo import ZoneInfo
 
+from ..db import from_timestamp
 from ..storage import Storage
 from .reading_log import SESSION_GAP
 
@@ -60,7 +61,7 @@ def path_for(storage: Storage, user_id: int) -> Path:
 
 def last_synced(path: Path) -> datetime | None:
     try:
-        return datetime.fromtimestamp(path.stat().st_mtime, UTC).replace(tzinfo=None)
+        return from_timestamp(path.stat().st_mtime)
     except FileNotFoundError:
         return None
 
@@ -195,5 +196,5 @@ def _book_row(row: tuple) -> BookStats:
         seconds=int(seconds or 0),
         pages_read=int(pages_read or 0),
         total_pages=int(total_pages) if total_pages else None,
-        last_read=datetime.fromtimestamp(last_read or 0, UTC).replace(tzinfo=None),
+        last_read=from_timestamp(last_read or 0),
     )

@@ -4,6 +4,14 @@
 
 export const warn = (...args) => console.warn('[reader]', ...args)
 
+/** Icons from the page's <template id="reader-icons"> of `<span data-icon="name"><svg …></span>`:
+ *  a function from a name to a new icon element, or null. */
+export function pageIcons() {
+    const icons = new Map([...document.getElementById('reader-icons').content.children]
+        .map(el => [el.dataset.icon, el.firstElementChild]))
+    return name => icons.get(name)?.cloneNode(true) ?? null
+}
+
 /** Every settings control, flattened from all sections. */
 export function allControls(config) {
     return (config.settings?.sections ?? []).flatMap(section => section.controls ?? [])

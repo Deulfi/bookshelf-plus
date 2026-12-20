@@ -28,38 +28,32 @@ URL = "https://novels.test/series/demo"
 # --- scripted fake lncrawl client -----------------------------------------------------------
 
 
-def _running(job_id: str, progress: int) -> Job:
+def _running(progress: int) -> Job:
     return Job(
-        id=job_id,
         status=JobStatus.RUNNING,
         progress=progress,
         done=False,
         error="",
-        title="",
         novel_id=None,
     )
 
 
-def _done(job_id: str, *, novel_id: str | None = None, title: str = "") -> Job:
+def _done(novel_id: str | None = None) -> Job:
     return Job(
-        id=job_id,
         status=JobStatus.SUCCESS,
         progress=100,
         done=True,
         error="",
-        title=title,
         novel_id=novel_id,
     )
 
 
-def _failed(job_id: str, error: str) -> Job:
+def _failed(error: str) -> Job:
     return Job(
-        id=job_id,
         status=JobStatus.FAILED,
         progress=100,
         done=True,
         error=error,
-        title="",
         novel_id=None,
     )
 
@@ -93,18 +87,15 @@ class FakeClient:
 
     def latest_epub(self, novel_id: str) -> Artifact:
         return Artifact(
-            novel_id=novel_id,
-            fmt="epub",
             file_name="Fetched Novel.epub",
             file_size=len(self.epub),
             output_file=f"novels/{novel_id}/artifacts/Fetched Novel.epub",
             created_at=1,
         )
 
-    def download_epub(self, artifact: Artifact, dest: Path) -> Path:
+    def download_epub(self, artifact: Artifact, dest: Path) -> None:
         dest.parent.mkdir(parents=True, exist_ok=True)
         dest.write_bytes(self.epub)
-        return dest
 
 
 def _not_now(*_call: object) -> None:
@@ -154,7 +145,7 @@ def _advance_to_done(client: TestClient, record_id: int, *, limit: int = 6) -> W
 def test_import_creates_a_book_from_the_fetched_epub(configured_client: TestClient) -> None:
     fake = FakeClient(
         make_epub(title="Fetched Novel", series=None),
-        {"job-fetch": _done("job-fetch", novel_id="nv1"), "job-render": _done("job-render")},
+        {"job-fetch": _done(novel_id="nv1"), "job-render": _done()},
     )
     _use(configured_client, fake)
     app = configured_client.app
@@ -181,7 +172,7 @@ def test_import_creates_a_book_from_the_fetched_epub(configured_client: TestClie
 def test_a_running_crawl_reports_progress_and_submits_nothing_more(
     configured_client: TestClient,
 ) -> None:
-    fake = FakeClient(make_epub(), {"job-fetch": _running("job-fetch", 42)})
+    fake = FakeClient(make_epub(), {"job-fetch": _running(42)})
     _use(configured_client, fake)
     app = configured_client.app
     with app.state.sessionmaker() as db:
@@ -213,7 +204,7 @@ def test_a_transient_timeout_keeps_the_import_running(configured_client: TestCli
 
 
 def test_a_blocked_source_marks_the_import_failed(configured_client: TestClient) -> None:
-    fake = FakeClient(make_epub(), {"job-fetch": _failed("job-fetch", "the site refused")})
+    fake = FakeClient(make_epub(), {"job-fetch": _failed("the site refused")})
     _use(configured_client, fake)
     app = configured_client.app
     with app.state.sessionmaker() as db:
@@ -238,9 +229,7 @@ def test_empty_url_is_rejected(configured_client: TestClient) -> None:
 
 
 def _import_one(client: TestClient, epub: bytes) -> int:
-    fake = FakeClient(
-        epub, {"job-fetch": _done("job-fetch", novel_id="nv1"), "job-render": _done("job-render")}
-    )
+    fake = FakeClient(epub, {"job-fetch": _done(novel_id="nv1"), "job-render": _done()})
     _use(client, fake)
     app = client.app
     with app.state.sessionmaker() as db:
@@ -257,7 +246,7 @@ def test_refresh_replaces_the_file_with_new_chapters(configured_client: TestClie
         book_id = db.get(WebnovelImport, rid).book_id
         before = db.get(Book, book_id).partial_md5
 
-    fake = FakeClient(make_chapter_epub("Serial", chapters=6), {"job-latest": _done("job-latest")})
+    fake = FakeClient(make_chapter_epub("Serial", chapters=6), {"job-latest": _done()})
     _use(configured_client, fake)
     with app.state.sessionmaker() as db:
         app.state.webnovels.refresh(db, db.get(WebnovelImport, rid), _not_now)
@@ -277,7 +266,7 @@ def test_refresh_with_no_new_chapters_is_not_a_failure(configured_client: TestCl
     rid = _import_one(configured_client, epub)
     app = configured_client.app
 
-    fake = FakeClient(epub, {"job-latest": _done("job-latest")})  # identical EPUB
+    fake = FakeClient(epub, {"job-latest": _done()})  # identical EPUB
     _use(configured_client, fake)
     with app.state.sessionmaker() as db:
         app.state.webnovels.refresh(db, db.get(WebnovelImport, rid), _not_now)
@@ -299,7 +288,7 @@ def test_a_rerendered_epub_with_the_same_chapters_keeps_the_current_file(
 
     # Same chapters, but a different package (another title in the metadata): a new hash.
     rebuilt = make_chapter_epub("Serial (rebuilt)", chapters=3)
-    fake = FakeClient(rebuilt, {"job-latest": _done("job-latest")})
+    fake = FakeClient(rebuilt, {"job-latest": _done()})
     _use(configured_client, fake)
     assert (
         configured_client.post(f"/webnovels/{rid}/refresh", follow_redirects=False).status_code
@@ -316,7 +305,7 @@ def test_a_refresh_says_it_is_checking_for_chapters_not_building(
     configured_client: TestClient,
 ) -> None:
     rid = _import_one(configured_client, make_chapter_epub("Serial", chapters=3))
-    fake = FakeClient(make_epub(), {"job-latest": _running("job-latest", 40)})
+    fake = FakeClient(make_epub(), {"job-latest": _running(40)})
     _use(configured_client, fake)
     configured_client.post(f"/webnovels/{rid}/refresh", follow_redirects=False)
     card = configured_client.post(f"/webnovels/{rid}/status").text
@@ -344,7 +333,7 @@ def test_tab_load_does_not_wait_for_lncrawl(
 ) -> None:
     """A slow or unreachable lncrawl must not hold up the tab: the page only renders, and each
     running card polls its status once right after loading, then every few seconds."""
-    fake = FakeClient(make_epub(), {"job-fetch": _running("job-fetch", 10)})
+    fake = FakeClient(make_epub(), {"job-fetch": _running(10)})
     _use(configured_client, fake)
     app = configured_client.app
     with app.state.sessionmaker() as db:
@@ -358,7 +347,7 @@ def test_tab_load_does_not_wait_for_lncrawl(
     page = configured_client.get("/webnovels").text
     assert f'hx-post="/webnovels/{rid}/status" hx-trigger="load, every 10s"' in page
 
-    monkeypatch.setattr(fake, "job", lambda job_id: _running(job_id, 20))
+    monkeypatch.setattr(fake, "job", lambda job_id: _running(20))
     card = configured_client.post(f"/webnovels/{rid}/status").text
     assert 'hx-trigger="every 10s"' in card  # a polled card doesn't poll again at once
 
@@ -380,7 +369,7 @@ def test_the_card_links_the_source_and_dates_the_log(configured_client: TestClie
 def test_a_failed_import_can_be_tried_again(configured_client: TestClient) -> None:
     fake = FakeClient(
         make_epub(title="Second Try", series=None),
-        {"job-fetch": _failed("job-fetch", "script.evaluate did not answer within 30s")},
+        {"job-fetch": _failed("script.evaluate did not answer within 30s")},
     )
     _use(configured_client, fake)
     configured_client.post("/webnovels", data={"url": URL}, follow_redirects=False)
@@ -390,7 +379,7 @@ def test_a_failed_import_can_be_tried_again(configured_client: TestClient) -> No
     page = configured_client.get("/webnovels").text
     assert f"/webnovels/{rid}/retry" in page and "Try again" in page
 
-    fake.jobs = {"job-fetch": _done("job-fetch", novel_id="nv1"), "job-render": _done("job-render")}
+    fake.jobs = {"job-fetch": _done(novel_id="nv1"), "job-render": _done()}
     resp = configured_client.post(f"/webnovels/{rid}/retry", follow_redirects=False)
     assert resp.status_code == 303
     assert fake.submitted.count(("fetch", URL)) == 2
@@ -404,7 +393,7 @@ def test_trying_again_continues_from_what_lncrawl_already_has(
 ) -> None:
     # A failed update of a known novel runs fetch-latest again, not a whole new crawl.
     rid = _import_one(configured_client, make_chapter_epub("Serial", chapters=3))
-    fake = FakeClient(make_epub(), {"job-latest": _failed("job-latest", "timed out")})
+    fake = FakeClient(make_epub(), {"job-latest": _failed("timed out")})
     _use(configured_client, fake)
     configured_client.post(f"/webnovels/{rid}/refresh", follow_redirects=False)
     assert _advance_to_done(configured_client, rid).state == "failed"
@@ -415,7 +404,7 @@ def test_trying_again_continues_from_what_lncrawl_already_has(
     book_id = upload(configured_client, "local.epub", make_epub(title="L", series=None)).json()[
         "id"
     ]
-    fake2 = FakeClient(make_epub(), {"job-fetch": _failed("job-fetch", "blocked")})
+    fake2 = FakeClient(make_epub(), {"job-fetch": _failed("blocked")})
     _use(configured_client, fake2)
     configured_client.post(f"/books/{book_id}/link", data={"url": URL}, follow_redirects=False)
     with configured_client.app.state.sessionmaker() as db:
@@ -436,9 +425,7 @@ def test_only_failed_or_canceled_imports_are_retried(configured_client: TestClie
 
 def test_add_then_poll_renders_cards_and_imports(configured_client: TestClient) -> None:
     # The crawl is still running when the tab first loads, so the card shows "Working".
-    fake = FakeClient(
-        make_epub(title="Polled Novel", series=None), {"job-fetch": _running("job-fetch", 10)}
-    )
+    fake = FakeClient(make_epub(title="Polled Novel", series=None), {"job-fetch": _running(10)})
     _use(configured_client, fake)
 
     added = configured_client.post("/webnovels", data={"url": URL}, follow_redirects=False)
@@ -450,8 +437,8 @@ def test_add_then_poll_renders_cards_and_imports(configured_client: TestClient) 
         rid = db.scalar(select(WebnovelImport.id))
 
     # The crawl and render finish on lncrawl; each poll advances one step.
-    fake.jobs["job-fetch"] = _done("job-fetch", novel_id="nv1")
-    fake.jobs["job-render"] = _done("job-render")
+    fake.jobs["job-fetch"] = _done(novel_id="nv1")
+    fake.jobs["job-render"] = _done()
     first = configured_client.post(f"/webnovels/{rid}/status").text
     assert "hx-post" in first  # fetch done -> rendering; still polling
     second = configured_client.post(f"/webnovels/{rid}/status").text
@@ -464,7 +451,7 @@ def test_add_then_poll_renders_cards_and_imports(configured_client: TestClient) 
 
 
 def test_cancel_stops_a_running_import(configured_client: TestClient) -> None:
-    fake = FakeClient(make_epub(), {"job-fetch": _running("job-fetch", 10)})
+    fake = FakeClient(make_epub(), {"job-fetch": _running(10)})
     _use(configured_client, fake)
     app = configured_client.app
     with app.state.sessionmaker() as db:
@@ -506,7 +493,7 @@ def test_link_existing_book_enables_updates(configured_client: TestClient) -> No
     ]
     fake = FakeClient(
         make_chapter_epub("Local", 4),
-        {"job-fetch": _done("job-fetch", novel_id="nv9"), "job-latest": _done("job-latest")},
+        {"job-fetch": _done(novel_id="nv9"), "job-latest": _done()},
     )
     _use(configured_client, fake)
 
@@ -531,7 +518,7 @@ def test_link_existing_book_enables_updates(configured_client: TestClient) -> No
 
 def test_link_rejects_an_already_linked_book(configured_client: TestClient) -> None:
     book_id = upload(configured_client, "local.epub", make_epub(series=None)).json()["id"]
-    fake = FakeClient(make_epub(), {"job-fetch": _done("job-fetch", novel_id="nv1")})
+    fake = FakeClient(make_epub(), {"job-fetch": _done(novel_id="nv1")})
     _use(configured_client, fake)
     first = configured_client.post(
         f"/books/{book_id}/link", data={"url": URL}, follow_redirects=False
@@ -550,7 +537,7 @@ def test_relinking_after_a_failed_link_is_allowed(configured_client: TestClient)
     book_id = upload(configured_client, "local.epub", make_epub(series=None)).json()["id"]
 
     # First link: the crawl fails, leaving a failed import with no novel id.
-    fake = FakeClient(make_epub(), {"job-fetch": _failed("job-fetch", "the site refused")})
+    fake = FakeClient(make_epub(), {"job-fetch": _failed("the site refused")})
     _use(configured_client, fake)
     assert (
         configured_client.post(
@@ -565,7 +552,7 @@ def test_relinking_after_a_failed_link_is_allowed(configured_client: TestClient)
     # Second link succeeds: the stale failed record is replaced, no "already linked" error.
     fake2 = FakeClient(
         make_chapter_epub("Local", 4),
-        {"job-fetch": _done("job-fetch", novel_id="nv9"), "job-latest": _done("job-latest")},
+        {"job-fetch": _done(novel_id="nv9"), "job-latest": _done()},
     )
     _use(configured_client, fake2)
     submit = fake2.submit_fetch
@@ -671,12 +658,10 @@ def test_a_failed_crawl_logs_the_servers_error_apart_and_keeps_its_novel(
     configured_client: TestClient,
 ) -> None:
     failed = Job(
-        id="job-fetch",
         status=JobStatus.FAILED,
         progress=100,
         done=True,
         error="challenge served with 403\nL9 Managed JavaScript challenge",
-        title="",
         novel_id="nv9",  # lncrawl had already created the novel
     )
     fake = FakeClient(make_epub(), {"job-fetch": failed})
@@ -766,14 +751,14 @@ def test_the_book_page_follows_its_fetch(configured_client: TestClient) -> None:
     rid = _import_one(configured_client, epub)
     with configured_client.app.state.sessionmaker() as db:
         book_id = db.get(WebnovelImport, rid).book_id
-    fake = FakeClient(epub, {"job-latest": _running("job-latest", 40)})
+    fake = FakeClient(epub, {"job-latest": _running(40)})
     _use(configured_client, fake)
     page = configured_client.post(f"/webnovels/{rid}/refresh", data={"next": f"/books/{book_id}"})
     assert "Fetching…" in page.text and f'hx-post="/webnovels/{rid}/status"' in page.text
 
     status = f"/webnovels/{rid}/status"
     assert configured_client.post(status, data={"view": "book"}).status_code == 204
-    fake.jobs["job-latest"] = _done("job-latest")
+    fake.jobs["job-latest"] = _done()
     buttons = configured_client.post(status, data={"view": "book"}).text
     assert "Check for new chapters" in buttons and "No new chapters (3 chapters)." in buttons
     assert "hx-post" not in buttons
@@ -785,11 +770,11 @@ def test_a_disk_error_fails_the_import_instead_of_downloading_for_ever(
     downloads: list[Path] = []
 
     class FullDisk(FakeClient):
-        def download_epub(self, artifact: Artifact, dest: Path) -> Path:
+        def download_epub(self, artifact: Artifact, dest: Path) -> None:
             downloads.append(dest)
             raise OSError(errno.ENOSPC, "No space left on device")
 
-    jobs = {"job-fetch": _done("job-fetch", novel_id="nv1"), "job-render": _done("job-render")}
+    jobs = {"job-fetch": _done(novel_id="nv1"), "job-render": _done()}
     _use(configured_client, FullDisk(make_epub(), jobs))
     configured_client.post("/webnovels", data={"url": URL})
     with configured_client.app.state.sessionmaker() as db:
@@ -812,7 +797,7 @@ def test_a_refresh_that_cannot_be_saved_fails(
         raise OSError(errno.ENOSPC, "No space left on device")
 
     monkeypatch.setattr(app.state.storage, "replace_book_file", full_disk)
-    fake = FakeClient(make_chapter_epub("Serial", chapters=6), {"job-latest": _done("job-latest")})
+    fake = FakeClient(make_chapter_epub("Serial", chapters=6), {"job-latest": _done()})
     _use(configured_client, fake)
     with app.state.sessionmaker() as db:
         app.state.webnovels.refresh(db, db.get(WebnovelImport, rid), _not_now)

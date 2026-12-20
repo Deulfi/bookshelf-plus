@@ -7,7 +7,7 @@ import re
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import datetime
 from pathlib import Path, PurePath
 from typing import BinaryIO
 
@@ -15,11 +15,11 @@ from sqlalchemy import Select, String, and_, case, cast, delete, func, literal, 
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, aliased
 
-from ..db import IN_CHUNK, utcnow
+from ..db import IN_CHUNK, from_timestamp, utcnow
 from ..formats import detect_format
 from ..models import Book, ReadingProgress, User
 from ..storage import Storage
-from . import chapters, covers, progress, reading_log
+from . import chapters, covers, naming, progress, reading_log
 from .hashing import filename_md5, partial_md5
 from .metadata import BookMetadata, extract_metadata
 
@@ -75,10 +75,22 @@ class BookEntry:
     def last_read(self) -> datetime | None:
         if self.progress is None:
             return None
-        return datetime.fromtimestamp(self.progress.timestamp, UTC).replace(tzinfo=None)
+        return from_timestamp(self.progress.timestamp)
 
 
 # --- Import -----------------------------------------------------------------------------------
+
+
+def _supported_format(filename: str) -> str:
+    fmt = detect_format(filename)
+    if fmt is None:
+        raise LibraryError(f"Unsupported file type: {filename}")
+    return fmt
+
+
+def _upload_name(filename: str) -> str:
+    """The plain file name of an upload (some clients send a path)."""
+    return PurePath(filename.replace("\\", "/")).name[:500] or "upload"
 
 
 def import_book(
@@ -90,18 +102,13 @@ def import_book(
     *,
     max_bytes: int,
 ) -> Book:
-    filename = PurePath(filename.replace("\\", "/")).name[:500] or "upload"
-    fmt = detect_format(filename)
-    if fmt is None:
-        raise LibraryError(f"Unsupported file type: {filename}")
+    filename = _upload_name(filename)
+    fmt = _supported_format(filename)
 
     temp_path = storage.new_temp_path()
     stored_path: str | None = None
     try:
         size = _copy_limited(source, temp_path, max_bytes)
-        if size == 0:
-            raise LibraryError("The file is empty.")
-
         document_hash = partial_md5(temp_path)
         same_file = select(Book).where(Book.user_id == user.id, Book.partial_md5 == document_hash)
         existing = db.scalar(same_file)
@@ -110,16 +117,16 @@ def import_book(
 
         metadata = extract_metadata(temp_path, fmt, filename)
         root = storage.library_root(user.id)
-        relative = storage.schema_relative_path(
-            metadata.author,
-            metadata.series,
-            metadata.title or PurePath(filename).stem,
-            fmt,
-            metadata.series_index,
+        fields = naming.BookFields(
+            title=metadata.title or PurePath(filename).stem,
+            author=metadata.author,
+            series=metadata.series,
+            series_index=metadata.series_index,
             language=metadata.language,
             publisher=metadata.publisher,
             original_filename=filename,
         )
+        relative = naming.render(storage.naming_pattern, fields, fmt)
         stored_path = storage.store_book(temp_path, root, relative)
         return _register(
             db,
@@ -220,15 +227,11 @@ def replace_file(
 ) -> Book:
     """Swap ``book``'s file for a new version of it, e.g. a web novel with new chapters. The
     book keeps its id, metadata, cover and e-reader mark; see ``_switch_to_file``."""
-    filename = PurePath(filename.replace("\\", "/")).name[:500] or "upload"
-    fmt = detect_format(filename)
-    if fmt is None:
-        raise LibraryError(f"Unsupported file type: {filename}")
+    filename = _upload_name(filename)
+    fmt = _supported_format(filename)
     temp_path = storage.new_temp_path()
     try:
         size = _copy_limited(source, temp_path, max_bytes)
-        if size == 0:
-            raise LibraryError("The file is empty.")
         document_hash = partial_md5(temp_path)
         if document_hash == book.partial_md5:
             raise LibraryError("That is the same file this book already has.")
@@ -332,9 +335,7 @@ def _duplicate_scope(storage: Storage, user: User) -> Select:
 def import_from_disk(db: Session, storage: Storage, user: User, path: Path) -> Book:
     """Register a book file that already lives in the user's library folder (no copy)."""
     root = storage.library_root(user.id)
-    fmt = detect_format(path.name)
-    if fmt is None:
-        raise LibraryError(f"Unsupported file type: {path.name}")
+    fmt = _supported_format(path.name)
     relative = path.relative_to(root).as_posix()
 
     document_hash = partial_md5(path)
@@ -481,8 +482,7 @@ def reorganize_legacy_files(
     # Legacy files sit directly in the library root, so only path-less entries are candidates.
     candidates = select(Book).where(Book.user_id == user.id, ~Book.file_path.contains("/"))
     for book in db.scalars(candidates).all():
-        path = PurePath(book.file_path)
-        if len(path.parts) != 1 or not _LEGACY_NAME.match(path.stem):
+        if not _LEGACY_NAME.match(PurePath(book.file_path).stem):
             continue
         final = storage.move_book(book, storage.book_relative_path(book))
         if final is None:
@@ -551,6 +551,8 @@ def _copy_limited(source: BinaryIO, target: Path, max_bytes: int) -> int:
             if size > max_bytes:
                 raise LibraryError(f"File is larger than {max_bytes // (1024 * 1024)} MB.")
             out.write(chunk)
+    if size == 0:
+        raise LibraryError("The file is empty.")
     return size
 
 

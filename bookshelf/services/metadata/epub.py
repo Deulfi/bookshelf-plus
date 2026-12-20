@@ -28,7 +28,7 @@ _OPF_ROLE = f"{{{NS['opf']}}}role"
 @register("epub")
 def extract_epub(path: Path) -> BookMetadata:
     with zipfile.ZipFile(path) as archive:
-        opf_path = _package_path(archive)
+        opf_path = package_path(archive)
         package = ET.fromstring(read_member(archive, opf_path))
         metadata = package.find(".//opf:metadata", NS)
         cover = _cover(archive, package, posixpath.dirname(opf_path))
@@ -53,7 +53,7 @@ def extract_epub(path: Path) -> BookMetadata:
         )
 
 
-def _package_path(archive: zipfile.ZipFile) -> str:
+def package_path(archive: zipfile.ZipFile) -> str:
     try:
         container = ET.fromstring(read_member(archive, "META-INF/container.xml"))
         rootfile = container.find(".//c:rootfile", NS)

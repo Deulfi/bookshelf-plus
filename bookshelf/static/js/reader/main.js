@@ -1,5 +1,6 @@
 // Browser reader entry point. The page inlines everything as JSON (see routers/reader.py):
 // the book, the merged reader configuration and the user's saved preferences.
+import { pageIcons } from './config.js'
 import { Engine } from './engine.js'
 import { Prefs } from './prefs.js'
 import { Position } from './position.js'
@@ -32,9 +33,8 @@ if (boot.offline) {
 const { config } = boot
 config.tapPatterns = boot.tapPatterns ?? [] // page mode tap grids, see services/tap_patterns.py
 
-const iconTemplates = new Map([...document.getElementById('reader-icons').content.children]
-    .map(el => [el.dataset.icon, el.firstElementChild]))
-const icon = name => iconTemplates.get(name)?.cloneNode(true) ?? document.createElement('span')
+const findIcon = pageIcons()
+const icon = name => findIcon(name) ?? document.createElement('span')
 
 const engine = new Engine(document.getElementById('view'), { xpointers: book.format === 'epub' })
 const prefs = new Prefs({
@@ -90,13 +90,14 @@ try {
 applyAppearance()
 
 await loadPlugins(boot.plugins ?? [])
-bars = new Bars(ctx, config.layout ?? {})
+bars = new Bars(ctx, config.layout)
 const toc = buildTOC(panels.get('toc').querySelector('.panel-body'), engine, () => panels.close())
 buildSettings(panels.get('settings').querySelector('.panel-body'), config, prefs, {
     onArrangeBars: () => panels.show('bars'),
     onTapPreview: holdTapPattern,
 })
 buildSearch(panels.get('search').querySelector('.panel-body'), engine)
+
 // ---------- bar editor (a window between the bars; edits show on the real bars) ----------
 
 let barEditor = null // Promise of the editor handle, mounted the first time the window opens
@@ -124,8 +125,8 @@ function showTapZone(fraction) {
     if (fraction !== null) tapGuide.style.setProperty('--zone', String(fraction))
 }
 
-// The tap pattern preview: the grid of a pattern drawn over the page, while its dropdown in
-// the settings has focus and for a moment when page mode is switched on.
+// The tap pattern preview: the grid of a pattern drawn over the page, with the Preview button in
+// the settings and for a moment when page mode is switched on.
 const tapPreview = document.getElementById('tap-preview')
 let tapFlash = null
 function showTapPattern(id, forMs = 0) {
@@ -161,7 +162,7 @@ async function openBarEditor(panel) {
         onSaved: layout => {
             config.layout = layout
             bars.rebuild(layout, engine.location)
-            chapterFlow?.setOptions(layout.chapterFlow ?? {})
+            chapterFlow?.setOptions(layout.chapterFlow)
             keepOffline()
         },
     })
@@ -170,7 +171,7 @@ panels.addEventListener('close', () => { bars.show(); endTapPreview() })
 
 chapterFlow = new ChapterFlow(engine, {
     enabled: prefs.get('autoAdvance', true),
-    options: config.layout?.chapterFlow,
+    options: config.layout.chapterFlow,
 })
 
 engine.addEventListener('relocate', ({ detail }) => {

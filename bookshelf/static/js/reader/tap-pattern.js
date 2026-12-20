@@ -3,7 +3,7 @@
 // shows the bars too (that is how the bars are reached in page mode). Other letters are
 // reserved for future actions (add them to ACTIONS in bars.js).
 
-export const DEFAULT_PATTERN = 'Thirds'
+const DEFAULT_PATTERN = 'Thirds'
 
 export class TapMap {
     #rows
@@ -35,7 +35,7 @@ const SVG = 'http://www.w3.org/2000/svg'
 
 /** Cells with the same letter, merged into as few rectangles as possible (greedy: grow right,
  *  then down). Returns [{letter, row, col, height, width}] in grid units. */
-export function mergeAreas(rows) {
+function mergeAreas(rows) {
     const used = rows.map(row => Array.from(row, () => false))
     const areas = []
     for (let r = 0; r < rows.length; r++) {
@@ -58,7 +58,7 @@ export function mergeAreas(rows) {
 }
 
 /** Connected groups of equal letters (sides touching), each as a list of [row, col]. */
-export function connectedAreas(rows) {
+function connectedAreas(rows) {
     const seen = rows.map(row => Array.from(row, () => false))
     const areas = []
     for (let r = 0; r < rows.length; r++) {

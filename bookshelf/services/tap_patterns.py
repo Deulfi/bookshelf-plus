@@ -18,9 +18,12 @@ pattern's name, and a file named like a built-in one replaces it. Bad files are 
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 from ..storage import Storage
+
+logger = logging.getLogger(__name__)
 
 DEFAULT_PATTERN = "Thirds"
 MAX_SIDE = 64
@@ -62,7 +65,7 @@ def parse(text: str) -> list[str]:
         raise TapPatternError("The pattern file is too large.")
     # Rows made of spaces are rows (empty space); completely empty lines at the start and end
     # are just file padding.
-    lines = [line.replace("	", " ").replace(".", " ") for line in text.splitlines()]
+    lines = [line.replace("\t", " ").replace(".", " ").upper() for line in text.splitlines()]
     while lines and not lines[0]:
         lines.pop(0)
     while lines and not lines[-1]:
@@ -72,26 +75,20 @@ def parse(text: str) -> list[str]:
         raise TapPatternError("The pattern is empty.")
     if len(lines) > MAX_SIDE or width > MAX_SIDE:
         raise TapPatternError(f"A pattern can be at most {MAX_SIDE} rows and columns.")
-    return [line.ljust(width).upper() for line in lines]
+    return [line.ljust(width) for line in lines]
 
 
 def load_patterns(storage: Storage) -> list[dict[str, Any]]:
     """Built-in patterns plus the files in ``<data dir>/reader/taps/``, as
     ``[{"id": name, "rows": [...]}]`` (built-ins first, a file replaces a built-in of its name)."""
-    texts = dict(BUILT_IN)
+    patterns = {name: parse(text) for name, text in BUILT_IN.items()}
     folder = storage.reader_dir / "taps"
     if folder.is_dir():
         for path in sorted(folder.iterdir(), key=lambda p: p.name.casefold()):
             if not path.is_file() or path.name.startswith(".") or not path.stem:
                 continue
             try:
-                texts[path.stem] = "\n".join(parse(path.read_text(encoding="utf-8")))
+                patterns[path.stem] = parse(path.read_text(encoding="utf-8"))
             except (OSError, ValueError) as error:
-                print(f"[reader] ignoring tap pattern {path}: {error}", flush=True)
-    patterns = []
-    for name, text in texts.items():
-        try:
-            patterns.append({"id": name, "rows": parse(text)})
-        except TapPatternError:  # only possible for a broken built-in
-            continue
-    return patterns
+                logger.warning("Ignoring tap pattern %s: %s", path, error)
+    return [{"id": name, "rows": rows} for name, rows in patterns.items()]

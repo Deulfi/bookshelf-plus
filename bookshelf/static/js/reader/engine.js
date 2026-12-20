@@ -17,7 +17,7 @@ const SCROLL_DEBOUNCE = 320
 const BOOK_CSP = "script-src 'none'; object-src 'none'"
 const CSP_META = `<meta http-equiv="Content-Security-Policy" content="${BOOK_CSP}"/>`
 
-export function blockScripts(data, type) {
+function blockScripts(data, type) {
     if (typeof data !== 'string') return data
     if (type === 'image/svg+xml') {
         const doc = new DOMParser().parseFromString(data, type)
@@ -76,7 +76,7 @@ export class Engine extends EventTarget {
     view
     location = null
     #xpointers
-    #sectionLabels = null
+    #tocCache = null // see #tocSections
     #matchToken = 0 // the newest goToMatch; older ones stop adjusting
 
     /** xpointers: also report positions as KOReader XPointers (EPUB only). */
@@ -190,11 +190,10 @@ export class Engine extends EventTarget {
      *  use the section's chapter. */
     async chapterLabelOf(position) {
         const index = this.sectionOf(position)
-        if (index === null || index === undefined) return null
-        this.sectionLabel(index) // builds the TOC list
-        const anchored = this.#sectionLabels
+        if (index === null) return null
+        const anchored = this.#tocSections
             .some(([section, , href]) => section === index && href?.includes('#'))
-        if (!anchored) return this.sectionLabel(index)
+        if (!anchored) return this.#sectionLabel(index)
         try {
             let cfi = position
             const target = this.#xpointerTarget(position)
@@ -207,31 +206,34 @@ export class Engine extends EventTarget {
         } catch {
             // fall back to the section's chapter
         }
-        return this.sectionLabel(index)
+        return this.#sectionLabel(index)
+    }
+
+    /** The table of contents as a flat list of [section, label, href], built on first use. */
+    get #tocSections() {
+        if (this.#tocCache) return this.#tocCache
+        const list = []
+        const walk = items => {
+            for (const item of items ?? []) {
+                let section = null
+                try {
+                    section = item.href ? this.book.resolveHref(item.href)?.index : null
+                } catch {
+                    // a broken href: skip the entry
+                }
+                if (section !== null && section >= 0) list.push([section, item.label?.trim(), item.href])
+                walk(item.subitems)
+            }
+        }
+        walk(this.toc)
+        this.#tocCache = list
+        return list
     }
 
     /** Table-of-contents label of the chapter a section belongs to. */
-    sectionLabel(index) {
-        if (index === null || index === undefined) return null
-        if (!this.#sectionLabels) {
-            this.#sectionLabels = []
-            const walk = items => {
-                for (const item of items ?? []) {
-                    let section = null
-                    try {
-                        section = item.href ? this.book.resolveHref(item.href)?.index : null
-                    } catch {
-                        // a broken href: skip the entry
-                    }
-                    if (section !== null && section !== undefined && section >= 0)
-                        this.#sectionLabels.push([section, item.label?.trim(), item.href])
-                    walk(item.subitems)
-                }
-            }
-            walk(this.toc)
-        }
+    #sectionLabel(index) {
         let label = null
-        for (const [section, text] of this.#sectionLabels) {
+        for (const [section, text] of this.#tocSections) {
             if (section > index) break
             if (section === index) return text
             label = text
@@ -240,10 +242,10 @@ export class Engine extends EventTarget {
     }
 
     /** Where each table-of-contents entry starts ({ fraction, label, href }, fraction 0–1 of
-     *  the book), weighted by
-     *  section size like foliate's location.fraction. Entries pointing at an anchor inside a
-     *  section (`#fragment`) are placed at the anchor's share of the section's text, which
-     *  loads that section (at most `maxDocuments` sections; the rest stay at the start). */
+     *  the book), weighted by section size like foliate's location.fraction. Entries pointing at
+     *  an anchor inside a section (`#fragment`) are placed at the anchor's share of the section's
+     *  text, which loads that section (at most `maxDocuments` sections; the rest stay at the
+     *  start). */
     async tocFractions({ maxDocuments = 50 } = {}) {
         const sections = this.book?.sections ?? []
         const sizes = sections.map(s => s.linear !== 'no' && s.size > 0 ? s.size : 0)
@@ -251,9 +253,8 @@ export class Engine extends EventTarget {
         if (!total) return []
         const before = [0]
         for (const size of sizes) before.push(before.at(-1) + size)
-        this.sectionLabel(0) // builds the TOC list
         const docs = new Map() // section index -> Promise<Document>
-        return Promise.all(this.#sectionLabels
+        return Promise.all(this.#tocSections
             .filter(([section]) => sizes[section])
             .map(async ([section, label, href]) => {
                 let within = 0

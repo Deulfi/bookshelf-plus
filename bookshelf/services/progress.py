@@ -172,14 +172,11 @@ def set_manual_progress(
         if outline is None:
             raise ProgressError("This book has no chapters to choose from.")
         chapter = min(max(chapter, 0), outline.chapter_total)
-        if chapter == 0:
-            fraction = 0.0
-            position = _position_at(storage, book, outline, fraction)
-        elif chapter == outline.chapter_total:
-            fraction = 1.0
-            position = _position_at(storage, book, outline, fraction)
-        else:
+        if 0 < chapter < outline.chapter_total:
             position, fraction = chapters.chapter_position(outline, chapter)
+        else:
+            fraction = 1.0 if chapter else 0.0
+            position = _position_at(storage, book, outline, fraction)
     elif percent is not None:
         fraction = min(max(percent, 0.0), 100.0) / 100
         position = _position_at(storage, book, outline, fraction)

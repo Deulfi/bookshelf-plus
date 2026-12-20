@@ -6,17 +6,17 @@ Authentication is HTTP Basic with the regular Bookshelf username and password.
 from __future__ import annotations
 
 import re
-from datetime import UTC, datetime
 from typing import Annotated
 
-from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi import APIRouter, Query, Request
 from fastapi.responses import Response
 
+from ..db import utcnow
 from ..deps import DB, AppStorage, BasicAuthUser
 from ..formats import mime_type
 from ..services import library
-from ..templating import render
-from ._files import book_file_response, cover_response
+from ..templating import isotime, render
+from ._common import book_file_response, cover_response, entry_or_404, next_page_url
 
 router = APIRouter(prefix="/opds", tags=["opds"])
 
@@ -55,10 +55,6 @@ def _render_xml(request: Request, template: str, *, media_type: str, **context: 
     return Response(_NOT_XML.sub(b"", body), media_type=media_type)
 
 
-def _now() -> str:
-    return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
-
-
 @router.get("")
 def catalog_root(request: Request, user: BasicAuthUser) -> Response:
     return _render_xml(
@@ -66,7 +62,7 @@ def catalog_root(request: Request, user: BasicAuthUser) -> Response:
         "opds/navigation.xml",
         media_type=NAVIGATION,
         sections=_SECTIONS,
-        now=_now(),
+        now=isotime(utcnow()),
         navigation_type=NAVIGATION,
         acquisition_type=ACQUISITION,
     )
@@ -116,7 +112,6 @@ def _acquisition_feed(
     device: bool,
     page: int,
 ) -> Response:
-    page = max(page, 1)
     result = library.find_books(
         db,
         user,
@@ -127,10 +122,6 @@ def _acquisition_feed(
         limit=PAGE_SIZE,
         offset=(page - 1) * PAGE_SIZE,
     )
-    next_url = None
-    if result.has_more:
-        url = request.url.include_query_params(page=page + 1)
-        next_url = f"{url.path}?{url.query}"
     return _render_xml(
         request,
         "opds/feed.xml",
@@ -138,10 +129,10 @@ def _acquisition_feed(
         title=title,
         feed_id=f"{request.url.path}:{request.url.query or 'all'}",
         self_url=f"{request.url.path}?{request.url.query}",
-        next_url=next_url,
+        next_url=next_page_url(request, result, page),
         entries=result.entries,
         mime_type=mime_type,
-        now=_now(),
+        now=isotime(utcnow()),
         navigation_type=NAVIGATION,
         acquisition_type=ACQUISITION,
     )
@@ -160,15 +151,9 @@ def opensearch(request: Request, user: BasicAuthUser) -> Response:
 
 @router.get("/books/{book_id}/file")
 def download(db: DB, user: BasicAuthUser, storage: AppStorage, book_id: int) -> Response:
-    entry = library.get_entry(db, user, book_id)
-    if entry is None:
-        raise HTTPException(status_code=404, detail="Book not found.")
-    return book_file_response(storage, entry.book)
+    return book_file_response(storage, entry_or_404(db, user, book_id).book)
 
 
 @router.get("/books/{book_id}/cover")
 def cover(db: DB, user: BasicAuthUser, storage: AppStorage, book_id: int) -> Response:
-    entry = library.get_entry(db, user, book_id)
-    if entry is None:
-        raise HTTPException(status_code=404, detail="Book not found.")
-    return cover_response(storage, entry.book)
+    return cover_response(storage, entry_or_404(db, user, book_id).book)

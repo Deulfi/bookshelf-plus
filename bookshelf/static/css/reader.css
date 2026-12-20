@@ -86,7 +86,6 @@ foliate-view { display: block; width: 100%; height: 100%; }
 .bars-visible.has-status-bottom .reader-bar-bottom { border-top-color: transparent; }
 .bars-visible .reader-status-top { border-bottom: 1px solid var(--rb-border); }
 .bars-visible .reader-status-bottom { border-top: 1px solid var(--rb-border); }
-.reader-status-line[hidden] { display: none; }
 /* In portrait the top line sits beside the camera, at the edge like the book's text, not below
    the cutout where it would lie in the middle of the text. With a cutout (--cutout > 0) it keeps
    clear of the rounded corners.
@@ -161,12 +160,9 @@ foliate-view { display: block; width: 100%; height: 100%; }
   width: 16px; height: 16px; border: 0; border-radius: 50%; background: var(--reader-accent);
 }
 /* Chapter tick marks on the book progress bar (progress-bar element, "show chapters"): thin
-   lines just above the bar, not crossing it. ::before widens the hover/click area without
-   drawing anything. */
-/* Ticks are placed on the knob centre's path: --rb-thumb is the browser's default knob width,
-   and the slider gets no margin so it spans the track exactly (Chrome's default is 2px). */
+   lines just above the bar, not crossing it, placed on the path of the knob's centre (--rb-thumb
+   is the knob's width). ::before widens the hover/click area without drawing anything. */
 .rb-track { --rb-thumb: 16px; position: relative; flex: 1; min-width: 0; display: flex; }
-.rb-track input { margin-left: 0; margin-right: 0; }
 .rb-tick {
   position: absolute; bottom: calc(50% + 4px); width: 1px; height: 8px; padding: 0; border: 0;
   transform: translateX(-50%); background: var(--rb-muted); opacity: 0.55;
@@ -184,7 +180,6 @@ button.rb-tick { cursor: pointer; }
   pointer-events: none; box-shadow: var(--pop-shadow);
 }
 .reader-bar-top .rb-tick-tip { bottom: auto; top: calc(50% + 10px); }
-.rb-tick-tip[hidden] { display: none; }
 .rb-track input:disabled { pointer-events: none; }
 
 /* ---------- Progress popover (progress-popover element) ---------- */
@@ -201,7 +196,6 @@ button.rb-tick { cursor: pointer; }
   background: var(--rb-surface); box-shadow: var(--pop-shadow);
 }
 .reader-bar-top .rb-pop { bottom: auto; top: calc(100% + 12px); }
-.rb-pop[hidden] { display: none; }
 .rb-pop .rb-progress { flex: 1 1 auto; padding: 0; }
 
 /* ---------- Chapter auto-advance hint ---------- */
@@ -220,14 +214,13 @@ button.rb-tick { cursor: pointer; }
   transition: opacity 0.12s ease, transform 0.12s ease, bottom 0.22s ease, top 0.22s ease;
 }
 .chapter-hint[data-dir="prev"] { bottom: auto; top: calc(env(safe-area-inset-top) + 2px); transform: translate(-50%, -8px); }
-.chapter-hint.is-active { opacity: 1; transform: translate(-50%, 0); }
-.chapter-hint.is-active { pointer-events: auto; cursor: pointer; }
-.chapter-hint.is-active:hover { opacity: 1; color: var(--reader-fg); border-color: var(--reader-accent); }
+.chapter-hint.is-active { opacity: 1; transform: translate(-50%, 0); pointer-events: auto; cursor: pointer; }
+.chapter-hint.is-active:hover { color: var(--reader-fg); border-color: var(--reader-accent); }
 /* the end of the book: only a message, taps go through to the page */
 .chapter-hint.is-active[data-dir="end"] { pointer-events: none; }
 .chapter-hint[data-dir="end"] .ch-meter { display: none; }
 .chapter-hint.is-demo { pointer-events: none; z-index: 70; bottom: 14px; top: auto; }
-.chapter-hint.is-active.is-filling { opacity: 1; color: var(--reader-fg); }
+.chapter-hint.is-active.is-filling { color: var(--reader-fg); }
 /* stay clear of the bars while they are shown */
 .bars-visible .chapter-hint { bottom: calc(var(--rb-bottom-h, var(--rb-height)) + 2px); }
 .bars-visible .chapter-hint[data-dir="prev"] { bottom: auto; top: calc(var(--rb-top-h, var(--rb-height)) + 2px); }
@@ -380,6 +373,12 @@ body[data-panel="bars"] .reader-scrim { background: rgb(0 0 0 / 0.18); }
 }
 .tz-top { top: calc(var(--zone, 0.18) * 100%); }
 .tz-bottom { bottom: calc(var(--zone, 0.18) * 100%); border-top: 0; border-bottom: 2px dashed var(--reader-accent); align-items: flex-end; }
+.tz-line > span {
+  margin: 0; padding: 2px 8px; border-radius: 999px; font-size: 12px;
+  background: var(--reader-accent); color: var(--reader-bg);
+}
+.tz-top > span { transform: translateY(calc(-100% - 6px)); }
+.tz-bottom > span { transform: translateY(calc(100% + 6px)); }
 /* page mode tap pattern preview: the grid stretched over the screen, one cell per character */
 .tap-preview { position: fixed; inset: 0; z-index: 60; pointer-events: none; }
 .tap-preview.is-held { pointer-events: auto; cursor: pointer; }
@@ -394,18 +393,12 @@ body[data-panel="bars"] .reader-scrim { background: rgb(0 0 0 / 0.18); }
   background: var(--reader-bg); color: var(--reader-fg); font-size: 13px; font-weight: 600;
   white-space: nowrap;
 }
-/* the settings step aside while a pattern is hovered, so the areas can be studied */
+/* the settings step aside while a pattern is previewed, so the areas can be studied */
 body.tap-peek .reader-panel, body.tap-peek .reader-scrim { opacity: 0; transition: opacity 0.12s; }
 
 /* the tap area dropdown with its preview button */
 .rp-tappattern { display: flex; gap: 8px; }
 .rp-tappattern select { flex: 1; min-width: 0; }
-.tz-line > span {
-  margin: 0; padding: 2px 8px; border-radius: 999px; font-size: 12px;
-  background: var(--reader-accent); color: var(--reader-bg);
-}
-.tz-top > span { transform: translateY(calc(-100% - 6px)); }
-.tz-bottom > span { transform: translateY(calc(100% + 6px)); }
 .reader-panel .layout-editor .btn { height: 36px; padding: 0 12px; }
 
 /* ---------- Docked panels (search) ---------- */
@@ -464,7 +457,6 @@ body.tap-peek .reader-panel, body.tap-peek .reader-scrim { opacity: 0; transitio
 .rp-group:last-of-type { border-bottom: 0; }
 .rp-group h3 { font-size: 12px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--rb-muted); }
 .rp-row { display: grid; gap: 6px; }
-.rp-row[hidden] { display: none; }
 .rp-row > label { font-size: 14px; }
 .rp-row-inline { grid-template-columns: 1fr auto; align-items: center; }
 .rp-row .input { height: 38px; background: var(--rb-surface); border-color: var(--rb-border); }

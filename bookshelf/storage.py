@@ -94,10 +94,6 @@ class Storage:
         .stfolder, sync temp files): always skipped, whatever the ignore patterns say."""
         return any(part.startswith(".") for part in PurePosixPath(relative).parts)
 
-    def is_ignored(self, relative: str) -> bool:
-        """True if a path below a library root is skipped by scans."""
-        return any(self._ignored_name(part) for part in PurePosixPath(relative).parts)
-
     def library_files(self, root: Path) -> Iterator[Path]:
         """Files below ``root`` that scans look at, in a stable order; ignored folders are
         never entered."""
@@ -139,44 +135,9 @@ class Storage:
             return self.ingest_dir
         return self.books_dir / str(user_id)
 
-    def schema_relative_path(
-        self,
-        author: str | None,
-        series: str | None,
-        title: str | None,
-        fmt: str,
-        series_index: float | None = None,
-        *,
-        language: str | None = None,
-        publisher: str | None = None,
-        original_filename: str | None = None,
-    ) -> str:
-        """Where a book belongs, following the file naming pattern (``naming_pattern``). The
-        default is Audiobookshelf's directory structure, which also reads the volume number
-        from "Vol 2 - Title"."""
-        fields = naming.BookFields(
-            title=title,
-            author=author,
-            series=series,
-            series_index=series_index,
-            language=language,
-            publisher=publisher,
-            original_filename=original_filename,
-        )
-        return naming.render(self.naming_pattern, fields, fmt)
-
     def book_relative_path(self, book: Book) -> str:
-        """``schema_relative_path`` for a book in the database."""
-        return self.schema_relative_path(
-            book.author,
-            book.series,
-            book.title,
-            book.format,
-            book.series_index,
-            language=book.language,
-            publisher=book.publisher,
-            original_filename=book.original_filename,
-        )
+        """Where ``book`` belongs, following the file naming pattern."""
+        return naming.render(self.naming_pattern, naming.BookFields.of(book), book.format)
 
     def new_temp_path(self) -> Path:
         return self.tmp_dir / uuid.uuid4().hex
@@ -341,20 +302,12 @@ class Storage:
                 return
             directory = directory.parent
 
-    def remove_orphan_covers(self, db: Session) -> int:
+    def remove_orphan_covers(self, db: Session) -> None:
         """Delete cover files whose book no longer exists (one query, not one per cover)."""
         live = set(db.scalars(select(Book.id)))
-        removed = 0
         for cover in self.covers_dir.glob("*.jpg"):
             if not cover.stem.isdigit() or int(cover.stem) not in live:
                 cover.unlink(missing_ok=True)
-                removed += 1
-        return removed
-
-    def library_roots(self) -> tuple[Path, ...]:
-        if self.ingest_dir is not None:
-            return (self.ingest_dir, self.books_dir)
-        return (self.books_dir,)
 
     def cover_path(self, book_id: int) -> Path:
         return self.covers_dir / f"{book_id}.jpg"

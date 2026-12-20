@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import copy
 import json
+import logging
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -25,6 +26,8 @@ from sqlalchemy.orm import Session
 
 from ..models import ReaderProfile, User
 from ..storage import Storage
+
+logger = logging.getLogger(__name__)
 
 DEFAULTS_DIR = Path(__file__).parent.parent / "reader" / "defaults"
 PARTS = ("layout", "settings", "themes")
@@ -213,7 +216,7 @@ def load_server_overrides(storage: Storage) -> dict[str, Any]:
             data = {part: json.loads(path.read_text(encoding="utf-8-sig"))}
             validate_override(data)
         except (OSError, ValueError, ReaderConfigError) as error:
-            print(f"[reader] ignoring {path}: {error}", flush=True)
+            logger.warning("Ignoring %s: %s", path, error)
             continue
         overrides.update(data)
     return overrides
@@ -231,15 +234,15 @@ def server_config_text(storage: Storage) -> str:
     return json.dumps(data, indent=2, ensure_ascii=False) + "\n" if data else ""
 
 
-def _write_server_part(storage: Storage, part: str, value: Any) -> None:
-    path = storage.reader_dir / f"{part}.json"
+def _write_json(path: Path, value: Any) -> None:
+    """Replace a configuration file as a whole; None removes it."""
     if value is None:
         path.unlink(missing_ok=True)
         return
     path.parent.mkdir(parents=True, exist_ok=True)
     temp = path.with_suffix(".json.tmp")
     temp.write_text(json.dumps(value, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-    temp.replace(path)
+    temp.replace(path)  # atomic: a reader never sees a half-written file
 
 
 def save_server_config(storage: Storage, text: str) -> None:
@@ -248,18 +251,14 @@ def save_server_config(storage: Storage, text: str) -> None:
     shown = json.loads(server_config_text(storage) or "{}")
     for part in PARTS:
         if part in data or part in shown:  # a file with a typo isn't in the editor: keep it
-            _write_server_part(storage, part, data.get(part))
+            _write_json(storage.reader_dir / f"{part}.json", data.get(part))
 
 
 def save_server_layout(storage: Storage, layout: dict[str, Any] | None) -> None:
     """Set (or with None remove) the server-wide ``layout.json``, the default bars."""
     if layout is not None:
         validate_override({"layout": layout})
-    _write_server_part(storage, "layout", layout)
-
-
-def _profile(db: Session, user: User) -> ReaderProfile | None:
-    return db.get(ReaderProfile, user.id)
+    _write_json(storage.reader_dir / "layout.json", layout)
 
 
 def _loads_object(text: str | None) -> dict[str, Any]:
@@ -293,20 +292,10 @@ def user_config_error(storage: Storage, user: User) -> str | None:
     return None
 
 
-def _write_user_config(storage: Storage, user: User, data: dict[str, Any]) -> None:
-    path = user_config_path(storage, user)
-    if not data:
-        path.unlink(missing_ok=True)
-        return
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temp = path.with_suffix(".json.tmp")
-    temp.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-    temp.replace(path)  # atomic: a reader never sees a half-written file
-
-
 def save_user_config(storage: Storage, user: User, text: str) -> None:
     """Replace the user's whole override file (the "Advanced" JSON editor)."""
-    _write_user_config(storage, user, parse_override(text))  # raises ReaderConfigError
+    data = parse_override(text)  # raises ReaderConfigError
+    _write_json(user_config_path(storage, user), data or None)
 
 
 def save_user_layout(storage: Storage, user: User, layout: dict[str, Any] | None) -> None:
@@ -328,7 +317,7 @@ def save_user_layout(storage: Storage, user: User, layout: dict[str, Any] | None
     else:
         validate_override({"layout": layout})
         data["layout"] = layout
-    _write_user_config(storage, user, data)
+    _write_json(user_config_path(storage, user), data or None)
 
 
 def effective_config(storage: Storage, user: User | None = None) -> dict[str, Any]:
@@ -339,14 +328,14 @@ def effective_config(storage: Storage, user: User | None = None) -> dict[str, An
         try:
             override = parse_override(user_config_text(storage, user))
         except ReaderConfigError as error:
-            print(f"[reader] ignoring {user_config_path(storage, user)}: {error}", flush=True)
+            logger.warning("Ignoring %s: %s", user_config_path(storage, user), error)
             override = {}
         config = deep_merge(config, override)
     return _drop_hidden(config)
 
 
 def get_prefs(db: Session, user: User) -> dict[str, Any]:
-    profile = _profile(db, user)
+    profile = db.get(ReaderProfile, user.id)
     return _loads_object(profile.prefs) if profile else {}
 
 
@@ -360,7 +349,7 @@ def save_prefs(db: Session, user: User, prefs: Any) -> dict[str, Any]:
         )
     text = json.dumps(prefs, separators=(",", ":"))
     _require(len(text.encode()) <= MAX_PREFS_BYTES, "Too many preferences.")
-    profile = _profile(db, user) or ReaderProfile(user_id=user.id)
+    profile = db.get(ReaderProfile, user.id) or ReaderProfile(user_id=user.id)
     profile.prefs = text
     db.add(profile)
     db.commit()

@@ -138,13 +138,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     # PWA: the manifest and the service worker are public and must sit at the site root
     # (the worker's scope is the path it is served from, and it has to control "/").
-    @app.get("/manifest.webmanifest", include_in_schema=False)
+    @app.get("/manifest.webmanifest")
     async def web_manifest() -> FileResponse:
         return FileResponse(
             STATIC_DIR / "manifest.webmanifest", media_type="application/manifest+json"
         )
 
-    @app.get("/sw.js", include_in_schema=False)
+    @app.get("/sw.js")
     async def service_worker() -> FileResponse:
         return FileResponse(
             STATIC_DIR / "sw.js",

@@ -14,6 +14,7 @@ from markupsafe import Markup, escape
 from starlette.responses import HTMLResponse
 
 from . import __version__
+from .db import utcnow
 from .formats import READABLE_FORMATS, SUPPORTED_FORMATS
 from .icons import icon
 
@@ -36,8 +37,8 @@ SORT_LABELS = {
 
 def filesize(num_bytes: int) -> str:
     size = float(num_bytes)
-    for unit in ("B", "KB", "MB", "GB"):
-        if size < 1024 or unit == "GB":
+    for unit in ("B", "KB", "MB"):
+        if size < 1024:
             return f"{size:.0f} {unit}" if unit == "B" else f"{size:.1f} {unit}"
         size /= 1024
     return f"{size:.1f} GB"
@@ -46,7 +47,7 @@ def filesize(num_bytes: int) -> str:
 def timeago(value: datetime | None) -> str:
     if value is None:
         return "never"
-    seconds = (datetime.now(UTC).replace(tzinfo=None) - value).total_seconds()
+    seconds = (utcnow() - value).total_seconds()
     if seconds < 60:
         return "just now"
     for limit, divisor, unit in (

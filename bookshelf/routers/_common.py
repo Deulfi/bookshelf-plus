@@ -1,13 +1,31 @@
-"""File responses shared by the web UI and the OPDS catalog."""
+"""What the web UI, the web reader and the OPDS catalog share: looking up a book, page links and
+file responses."""
 
 from __future__ import annotations
 
 from fastapi import HTTPException, Request
 from fastapi.responses import FileResponse, Response
+from sqlalchemy.orm import Session
 
 from ..formats import mime_type
-from ..models import Book
+from ..models import Book, User
+from ..services import library
 from ..storage import Storage
+
+
+def entry_or_404(db: Session, user: User, book_id: int) -> library.BookEntry:
+    entry = library.get_entry(db, user, book_id)
+    if entry is None:
+        raise HTTPException(status_code=404, detail="Book not found.")
+    return entry
+
+
+def next_page_url(request: Request, result: library.BookPage, page: int) -> str | None:
+    """The URL of the page after ``page``, or None on the last one."""
+    if not result.has_more:
+        return None
+    url = request.url.include_query_params(page=page + 1)
+    return f"{url.path}?{url.query}"
 
 
 def book_file_response(storage: Storage, book: Book, request: Request | None = None) -> Response:

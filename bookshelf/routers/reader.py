@@ -13,19 +13,13 @@ from ..deps import DB, AppStorage, CurrentUser
 from ..formats import READABLE_FORMATS
 from ..icons import reader_icons
 from ..models import ReadingProgress, User
-from ..services import library, offline, reader_config, reading, tap_patterns
+from ..services import offline, reader_config, reading, tap_patterns
 from ..services.library import BookEntry
 from ..storage import Storage
 from ..templating import render, timestamp
+from ._common import entry_or_404
 
 router = APIRouter()
-
-
-def _entry_or_404(db: DB, user: User, book_id: int) -> BookEntry:
-    entry = library.get_entry(db, user, book_id)
-    if entry is None:
-        raise HTTPException(status_code=404, detail="Book not found.")
-    return entry
 
 
 def _reader_book(entry: BookEntry) -> dict[str, Any]:
@@ -93,7 +87,7 @@ def read_book(
 
     ``at`` (a position) and/or ``fraction`` open the book there instead of at the synced
     position, which they then replace: "resume" on a reading session of the book page."""
-    entry = _entry_or_404(db, user, book_id)
+    entry = entry_or_404(db, user, book_id)
     book = entry.book
     if book.format not in READABLE_FORMATS:
         raise HTTPException(status_code=404, detail="This format can't be read in the browser.")
@@ -218,7 +212,7 @@ def _position(record: ReadingProgress | None) -> dict[str, Any]:
 @router.get("/api/books/{book_id}/position")
 def get_position(db: DB, user: CurrentUser, book_id: int) -> JSONResponse:
     """Saved reading position for the browser reader, if any, and the file it belongs to."""
-    entry = _entry_or_404(db, user, book_id)
+    entry = entry_or_404(db, user, book_id)
     return JSONResponse({**_position(entry.progress), "document": entry.book.partial_md5})
 
 
@@ -226,7 +220,7 @@ def get_position(db: DB, user: CurrentUser, book_id: int) -> JSONResponse:
 def put_position(body: PositionBody, db: DB, user: CurrentUser, book_id: int) -> JSONResponse:
     """Save the reader position into the KOReader sync record. Foliate's 0–1 fraction becomes
     the record's percentage, in the same units the KOReader sync protocol uses."""
-    entry = _entry_or_404(db, user, book_id)
+    entry = entry_or_404(db, user, book_id)
     position = body.progress or body.cfi
     if not position:
         return JSONResponse({"error": "No position given."}, status_code=422)

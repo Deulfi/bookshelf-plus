@@ -44,6 +44,25 @@ def admin_client(client: TestClient) -> TestClient:
     return client
 
 
+def _epub(opf: str, contents: dict[str, str | bytes]) -> bytes:
+    """Zip up an EPUB. The entries have a fixed date, so the same book is always the same file."""
+    container = """<?xml version="1.0"?>
+<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+  <rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles>
+</container>"""
+    entries = {
+        "mimetype": "application/epub+zip",
+        "META-INF/container.xml": container,
+        "OEBPS/content.opf": opf,
+        **contents,
+    }
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        for name, data in entries.items():
+            archive.writestr(zipfile.ZipInfo(name), data)
+    return buffer.getvalue()
+
+
 def make_epub(
     title: str = "The Test Book",
     author: str = "Ada Lovelace",
@@ -51,10 +70,7 @@ def make_epub(
     series_index: str | None = "2",
     with_cover: bool = True,
 ) -> bytes:
-    """Build a minimal but valid EPUB 2 file in memory.
-
-    The zip records the time of the build (to 2 seconds): a test that needs the same file
-    twice builds it once."""
+    """Build a minimal but valid EPUB 2 file in memory."""
     if not series:
         series_meta = ""
     else:
@@ -84,21 +100,12 @@ def make_epub(
   </manifest>
   <spine><itemref idref="text"/></spine>
 </package>"""
-    container = """<?xml version="1.0"?>
-<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
-  <rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles>
-</container>"""
-    buffer = io.BytesIO()
-    with zipfile.ZipFile(buffer, "w") as archive:
-        archive.writestr("mimetype", "application/epub+zip")
-        archive.writestr("META-INF/container.xml", container)
-        archive.writestr("OEBPS/content.opf", opf)
-        archive.writestr("OEBPS/text.xhtml", f"<html><body><p>{escape(title)}</p></body></html>")
-        if with_cover:
-            image = io.BytesIO()
-            Image.new("RGB", (300, 450), (180, 40, 40)).save(image, "PNG")
-            archive.writestr("OEBPS/images/cover.png", image.getvalue())
-    return buffer.getvalue()
+    contents = {"OEBPS/text.xhtml": f"<html><body><p>{escape(title)}</p></body></html>"}
+    if with_cover:
+        image = io.BytesIO()
+        Image.new("RGB", (300, 450), (180, 40, 40)).save(image, "PNG")
+        contents["OEBPS/images/cover.png"] = image.getvalue()
+    return _epub(opf, contents)
 
 
 def make_chapter_epub(
@@ -135,26 +142,16 @@ def make_chapter_epub(
 <ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1">
   <head/><docTitle><text>{escape(title)}</text></docTitle><navMap>{nav_points}</navMap>
 </ncx>"""
-    container = """<?xml version="1.0"?>
-<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
-  <rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles>
-</container>"""
-    buffer = io.BytesIO()
-    with zipfile.ZipFile(buffer, "w") as archive:
-        archive.writestr("mimetype", "application/epub+zip")
-        archive.writestr("META-INF/container.xml", container)
-        archive.writestr("OEBPS/content.opf", opf)
-        archive.writestr("OEBPS/toc.ncx", ncx)
-        for i in range(1, chapters + 1):
-            paragraphs = "".join(f"<p>Chapter {i}, line {n}.</p>" for n in range(lines))
-            archive.writestr(
-                f"OEBPS/ch{i}.xhtml",
-                '<?xml version="1.0" encoding="utf-8"?>\n'
-                '<html xmlns="http://www.w3.org/1999/xhtml"><head>'
-                f"<title>Chapter {i}</title></head><body><h1>Chapter {i}</h1>{paragraphs}"
-                "</body></html>",
-            )
-    return buffer.getvalue()
+    contents = {"OEBPS/toc.ncx": ncx}
+    for i in range(1, chapters + 1):
+        paragraphs = "".join(f"<p>Chapter {i}, line {n}.</p>" for n in range(lines))
+        contents[f"OEBPS/ch{i}.xhtml"] = (
+            '<?xml version="1.0" encoding="utf-8"?>\n'
+            '<html xmlns="http://www.w3.org/1999/xhtml"><head>'
+            f"<title>Chapter {i}</title></head><body><h1>Chapter {i}</h1>{paragraphs}"
+            "</body></html>"
+        )
+    return _epub(opf, contents)
 
 
 def _anchored_epub(title: str, chapters: int, lines: int, per_file: int) -> bytes:
@@ -185,30 +182,20 @@ def _anchored_epub(title: str, chapters: int, lines: int, per_file: int) -> byte
 <ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1">
   <head/><docTitle><text>{escape(title)}</text></docTitle><navMap>{nav_points}</navMap>
 </ncx>"""
-    container = """<?xml version="1.0"?>
-<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
-  <rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles>
-</container>"""
-    buffer = io.BytesIO()
-    with zipfile.ZipFile(buffer, "w") as archive:
-        archive.writestr("mimetype", "application/epub+zip")
-        archive.writestr("META-INF/container.xml", container)
-        archive.writestr("OEBPS/content.opf", opf)
-        archive.writestr("OEBPS/toc.ncx", ncx)
-        for n, numbers in enumerate(files, start=1):
-            # Anchors on inline spans inside the headings, with HTML entities, like calibre output.
-            body = "".join(
-                f'<h2><span id="ch{i}">Chapter&nbsp;{i}</span></h2>'
-                + "".join(f"<p>Chapter {i}, line {k}.</p>" for k in range(lines))
-                for i in numbers
-            )
-            archive.writestr(
-                f"OEBPS/text/f{n}.xhtml",
-                '<?xml version="1.0" encoding="utf-8"?>\n'
-                '<html xmlns="http://www.w3.org/1999/xhtml"><head><title>Part</title></head>'
-                f"<body><div>{body}</div></body></html>",
-            )
-    return buffer.getvalue()
+    contents = {"OEBPS/toc.ncx": ncx}
+    for n, numbers in enumerate(files, start=1):
+        # Anchors on inline spans inside the headings, with HTML entities, like calibre output.
+        body = "".join(
+            f'<h2><span id="ch{i}">Chapter&nbsp;{i}</span></h2>'
+            + "".join(f"<p>Chapter {i}, line {k}.</p>" for k in range(lines))
+            for i in numbers
+        )
+        contents[f"OEBPS/text/f{n}.xhtml"] = (
+            '<?xml version="1.0" encoding="utf-8"?>\n'
+            '<html xmlns="http://www.w3.org/1999/xhtml"><head><title>Part</title></head>'
+            f"<body><div>{body}</div></body></html>"
+        )
+    return _epub(opf, contents)
 
 
 def upload(client: TestClient, filename: str, data: bytes):

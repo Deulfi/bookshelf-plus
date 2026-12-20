@@ -15,6 +15,7 @@
 //
 // create() may return null to render nothing (e.g. full screen in a browser without it).
 // A plugin module may also export an array of such definitions.
+import { warn } from '../config.js'
 import { ui } from './ui.js'
 import {
     spacer, space, exit, title, chapterTitle, toc, settings, barEditor, search, themeToggle,
@@ -30,7 +31,6 @@ import {
 export { ui }
 
 const registry = new Map()
-const warn = (...args) => console.warn('[reader]', ...args)
 
 export function register(definition, source = 'built-in') {
     if (!definition || typeof definition.id !== 'string' || !definition.id
@@ -58,9 +58,9 @@ for (const element of [
     clock, battery,
 ]) register(element)
 
-/** Import drop-in plugins (module URLs); a broken plugin is logged and skipped. */
 const loaded = new Set() // plugin URLs already imported (the bar editor asks again)
 
+/** Import drop-in plugins (module URLs); a broken plugin is logged and skipped. */
 export async function loadPlugins(urls = []) {
     await Promise.all(urls.filter(url => !loaded.has(url)).map(async url => {
         loaded.add(url)

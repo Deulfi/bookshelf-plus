@@ -1,5 +1,4 @@
-/* Bookshelf – small progressive enhancements:
-   uploads (picker + drag & drop), dialogs, confirmations and copy buttons. */
+/* Small enhancements of the server-rendered pages. */
 (() => {
   "use strict";
 
@@ -87,12 +86,7 @@
       if (status.imported) changes.push(`${status.imported} added`);
       if (status.removed) changes.push(`${status.removed} removed`);
       toast(changes.length ? `Scan finished: ${changes.join(", ")}.` : "Scan finished: no changes.");
-      if ((status.imported || status.removed) && document.getElementById("library") && window.htmx) {
-        window.htmx.ajax("GET", location.pathname + location.search, {
-          target: "#library",
-          swap: "outerHTML",
-        });
-      }
+      if (changes.length) refreshLibrary();
     } catch (error) {
       toast(`Scan failed: ${error.message}`, true);
     } finally {
@@ -101,23 +95,32 @@
     }
   }
 
+  function refreshLibrary() {
+    if (!$("#library") || !window.htmx) return;
+    window.htmx.ajax("GET", location.pathname + location.search, {
+      target: "#library",
+      swap: "outerHTML",
+    });
+  }
+
   function toast(message, isError = false) {
     const element = document.createElement("div");
     element.className = isError ? "toast toast-error" : "toast";
     element.setAttribute("role", "status");
     element.textContent = message;
     document.body.append(element);
-    setTimeout(() => element.remove(), 4000);
+    setTimeout(() => element.remove(), AUTO_HIDE_MS);
   }
+
+  /* ---------- Rows that scroll sideways ---------- */
 
   // Horizontally scrolling areas that should start at their end (e.g. the reading calendar).
   document.querySelectorAll("[data-scroll-end]").forEach((element) => {
     element.scrollLeft = element.scrollWidth;
   });
 
-  // Rows that scroll sideways (Continue reading): page dots next to the title (one per
-  // screenful, click to jump) and dragging with the mouse. Touch keeps native swiping.
-  // Rebuilt after htmx swaps the library.
+  // Continue reading: page dots next to the title (one per screenful, click to jump)
+  // and dragging with the mouse. Touch keeps native swiping. Rebuilt after htmx swaps the library.
   function hscrollPages(track) {
     const max = track.scrollWidth - track.clientWidth;
     return max > 2 ? Math.ceil(track.scrollWidth / track.clientWidth - 0.05) : 1;
@@ -129,9 +132,9 @@
     const pages = hscrollPages(track);
     track.classList.toggle("can-drag", pages > 1);
     dots.hidden = pages < 2;
-    if (dots.children.length !== (pages > 1 ? pages : 0)) {
+    if (dots.children.length !== pages) {
       dots.replaceChildren(
-        ...Array.from({ length: pages > 1 ? pages : 0 }, (_, page) => {
+        ...Array.from({ length: pages }, (_, page) => {
           const dot = document.createElement("button");
           dot.type = "button";
           dot.className = "hscroll-dot";
@@ -155,16 +158,6 @@
   window.addEventListener("resize", updateAllHscroll);
   document.body.addEventListener("htmx:afterSettle", updateAllHscroll);
 
-  // A running web novel import replaces its card every few seconds: keep an opened log open.
-  let openLog = null; // id of the card being replaced, if its log is open
-  document.body.addEventListener("htmx:beforeSwap", (event) => {
-    const card = event.detail.target;
-    openLog = card.querySelector(":scope > .webnovel-log[open]") ? card.id : null;
-  });
-  document.body.addEventListener("htmx:afterSwap", () => {
-    const log = openLog && document.getElementById(openLog)?.querySelector(".webnovel-log");
-    if (log) log.open = true;
-  });
   document.addEventListener(
     "scroll",
     (event) => {
@@ -210,6 +203,21 @@
   document.addEventListener("dragstart", (event) => {
     if (event.target.closest?.("[data-hscroll-track].can-drag")) event.preventDefault();
   });
+
+  /* ---------- Web novel imports ---------- */
+
+  // A running import replaces its card every few seconds: keep an opened log open.
+  let openLog = null; // id of the card being replaced, if its log is open
+  document.body.addEventListener("htmx:beforeSwap", (event) => {
+    const card = event.detail.target;
+    openLog = card.querySelector(":scope > .webnovel-log[open]") ? card.id : null;
+  });
+  document.body.addEventListener("htmx:afterSwap", () => {
+    const log = openLog && document.getElementById(openLog)?.querySelector(".webnovel-log");
+    if (log) log.open = true;
+  });
+
+  /* ---------- Forms ---------- */
 
   document.addEventListener("submit", (event) => {
     const message = event.target.dataset.confirm;
@@ -438,7 +446,7 @@
   }
 
   function allDone() {
-    refreshLibrary();
+    if (stats.added) refreshLibrary();
     if (stats.failed === 0) hideTimer = setTimeout(resetPanel, AUTO_HIDE_MS);
   }
 
@@ -446,14 +454,6 @@
     panel.hidden = true;
     list.replaceChildren();
     Object.assign(stats, { total: 0, finished: 0, added: 0, failed: 0 });
-  }
-
-  function refreshLibrary() {
-    if (!document.getElementById("library") || !window.htmx || stats.added === 0) return;
-    window.htmx.ajax("GET", location.pathname + location.search, {
-      target: "#library",
-      swap: "outerHTML",
-    });
   }
 
   /* ---------- Drag & drop anywhere on the page ---------- */
@@ -485,10 +485,8 @@
 
   /* A dropped folder shows up as a zero-byte "file" that never uploads, so walk folders and
      pick out the books inside. Entries must be read synchronously, before the first await. */
-  const BOOK_EXTENSIONS = new Set([
-    "epub", "pdf", "mobi", "azw3", "fb2", "cbz", "cbr", "djvu", "txt", "rtf", "html", "docx", "chm",
-  ]);
-  const isBook = (file) => BOOK_EXTENSIONS.has(file.name.split(".").pop().toLowerCase());
+  const bookExtensions = input.accept.split(",");
+  const isBook = (file) => bookExtensions.includes(`.${file.name.split(".").pop().toLowerCase()}`);
 
   async function collectDropped(dataTransfer) {
     const entries = Array.from(dataTransfer.items || [])

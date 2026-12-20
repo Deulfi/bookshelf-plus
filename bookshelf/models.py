@@ -34,7 +34,7 @@ class User(Base):
     is_admin: Mapped[bool] = mapped_column(default=False)
     # Library view: show each series as one stacked card (the "Series" switch).
     group_series: Mapped[bool] = mapped_column(default=False, server_default=false())
-    # Library view: the reading status filter last chosen (all, reading, unread, finished).
+    # Library view: the reading status filter last chosen (``library.STATUSES``).
     library_status: Mapped[str] = mapped_column(String(16), default="all", server_default="all")
     created_at: Mapped[datetime] = mapped_column(default=utcnow)
 
@@ -211,8 +211,8 @@ class WebnovelImport(Base):
     novel_id: Mapped[str | None] = mapped_column(String(64))
     # The lncrawl job currently being polled, if any.
     job_id: Mapped[str | None] = mapped_column(String(64))
-    state: Mapped[str] = mapped_column(String(16), default="running")  # running | ready | failed
-    stage: Mapped[str] = mapped_column(String(16), default="fetch")  # fetch | render | done
+    state: Mapped[str] = mapped_column(String(16), default="running")  # or ready, failed, canceled
+    stage: Mapped[str] = mapped_column(String(16), default="fetch")  # see services/webnovels.py
     title: Mapped[str] = mapped_column(String(500), default="")
     message: Mapped[str] = mapped_column(String(500), default="")
     log: Mapped[str] = mapped_column(Text, default="")

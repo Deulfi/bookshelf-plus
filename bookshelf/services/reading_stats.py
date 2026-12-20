@@ -10,11 +10,12 @@ from __future__ import annotations
 import math
 from collections import defaultdict
 from dataclasses import dataclass
-from datetime import UTC, date, datetime, timedelta
+from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from sqlalchemy.orm import Session
 
+from ..db import from_timestamp
 from ..models import Book, ReadingSession
 from ..storage import Storage
 from . import chapters, koreader_stats, reading_log
@@ -247,7 +248,7 @@ def _combine(
     if koreader:
         last_read.append(koreader.last_read)
     if logged:
-        last_read.append(datetime.fromtimestamp(logged.last_read, UTC).replace(tzinfo=None))
+        last_read.append(from_timestamp(logged.last_read))
     return StatsBook(
         title=koreader.title if koreader else logged.title or "Removed from the library",
         authors=koreader.authors if koreader else logged.author,

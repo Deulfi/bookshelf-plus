@@ -16,23 +16,14 @@ export const progressBar = {
             disabled: o.readOnly,
             onSeek: (fraction, done) => done && ctx.engine.goToFraction(fraction),
         })
-        if (o.showChapters) {
-            const input = slider.el.querySelector('input')
-            const track = document.createElement('span')
-            track.className = 'rb-track'
-            input.replaceWith(track)
-            track.append(input)
-            chapterTicks(ctx, track, !o.readOnly)
-        }
+        if (o.showChapters) chapterTicks(ctx, slider, !o.readOnly)
         return { el: slider.el, update: location => slider.set(location.fraction) }
     },
 }
 
 // A compact percent button that opens the book progress slider in a small popover above the bar.
-// On a narrow portrait phone an inline slider is cramped between the chapter buttons; this keeps
-// the bar tidy and gives the slider the whole width only when you actually want to seek — the way
-// Readest does it. Built for the bottom bar (the popover opens upward); in the top bar it opens
-// downward (CSS). The popover holds the bars open while it is up, so the auto-hide cannot snatch
+// On a narrow phone an inline slider is cramped between the chapter buttons; here it gets the whole
+// width, like in Readest. The bars stay up while the popover is open, so the auto-hide cannot take
 // the slider away mid-drag.
 export const progressPopover = {
     id: 'progress-popover',
@@ -61,36 +52,24 @@ export const progressPopover = {
             label: 'Position in book',
             onSeek: (fraction, done) => done && ctx.engine.goToFraction(fraction),
         })
-        if (o.showChapters) {
-            const input = slider.el.querySelector('input')
-            const track = document.createElement('span')
-            track.className = 'rb-track'
-            input.replaceWith(track)
-            track.append(input)
-            chapterTicks(ctx, track, true)
-        }
+        if (o.showChapters) chapterTicks(ctx, slider, true)
         pop.append(slider.el)
         wrap.append(btn, pop)
 
-        let onOutside = null
+        const onOutside = event => {
+            if (!wrap.contains(event.target)) close()
+        }
         const close = () => {
             if (pop.hidden) return
             pop.hidden = true
             btn.setAttribute('aria-expanded', 'false')
-            if (onOutside) {
-                document.removeEventListener('pointerdown', onOutside, true)
-                onOutside = null
-            }
+            document.removeEventListener('pointerdown', onOutside, true)
             ctx.bars?.show() // resume the normal auto-hide
         }
         const open = () => {
-            if (!pop.hidden) return
             pop.hidden = false
             btn.setAttribute('aria-expanded', 'true')
             ctx.bars?.show(false) // keep the bars up while the slider is out
-            onOutside = event => {
-                if (!wrap.contains(event.target)) close()
-            }
             document.addEventListener('pointerdown', onOutside, true)
         }
         btn.addEventListener('click', () => (pop.hidden ? open() : close()))
@@ -238,12 +217,16 @@ export const pageCounter = {
     },
 }
 
-/** Thin tick marks above the book progress bar, one per table-of-contents entry. Resting the
- *  pointer on a tick for HOVER_MS shows its chapter title; clicking it opens the chapter
- *  (unless the bar is read only). */
 const HOVER_MS = 400
 
-async function chapterTicks(ctx, track, clickable) {
+/** Thin tick marks above a book slider, one per table-of-contents entry. Resting the pointer on a
+ *  tick for HOVER_MS shows its chapter title; clicking it opens the chapter (if clickable). */
+async function chapterTicks(ctx, slider, clickable) {
+    const input = slider.el.querySelector('input')
+    const track = document.createElement('span')
+    track.className = 'rb-track'
+    input.replaceWith(track)
+    track.append(input)
     const chapters = await ctx.engine.tocFractions()
     if (!chapters.length) return
     const tip = Object.assign(document.createElement('span'), { className: 'rb-tick-tip' })

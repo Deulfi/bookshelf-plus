@@ -8,10 +8,9 @@ A pattern is text with three kinds of markup:
     /                       starts a new folder
 
 The extension is always appended, so the last part of the pattern is the file name; when that
-comes out empty, the title is used. Values are
-cleaned before they are inserted (no "/" or Windows-invalid characters), so a value can never
-add a folder level or escape the library root, and every folder and file name is cleaned again
-after rendering. Empty folder names are left out.
+comes out empty, the title is used. Values are cleaned before they are inserted (no "/" or
+Windows-invalid characters), so a value can never add a folder level or escape the library root,
+and every folder and file name is cleaned again after rendering. Empty folder names are left out.
 
 Pure functions: no FastAPI, no file system.
 """
@@ -22,6 +21,8 @@ import re
 import unicodedata
 from dataclasses import dataclass
 from functools import lru_cache
+
+from ..models import Book
 
 # Audiobookshelf's folders (it reads the volume number from "Vol 2 - Title"); the file keeps the
 # name it was uploaded with.
@@ -82,6 +83,18 @@ class BookFields:
     publisher: str | None = None
     original_filename: str | None = None
 
+    @classmethod
+    def of(cls, book: Book) -> BookFields:
+        return cls(
+            title=book.title,
+            author=book.author,
+            series=book.series,
+            series_index=book.series_index,
+            language=book.language,
+            publisher=book.publisher,
+            original_filename=book.original_filename,
+        )
+
     def values(self) -> dict[str, str]:
         """Cleaned token values ("" when missing)."""
         title = clean(self.title) or "book"
@@ -111,7 +124,7 @@ class BookFields:
 
 # --- Parsing ------------------------------------------------------------------------------------
 
-# Nodes: a str (literal text), a _Token, or a _Group.
+# Nodes: a str (a literal character), a _Token, or a _Group.
 
 
 @dataclass(frozen=True)
@@ -131,7 +144,6 @@ def parse(pattern: str) -> tuple:
     if len(pattern) > MAX_PATTERN_LENGTH:
         raise NamingError(f"The pattern is too long (at most {MAX_PATTERN_LENGTH} characters).")
     stack: list[list] = [[]]
-    text = ""
     i = 0
     while i < len(pattern):
         char = pattern[i]
@@ -147,73 +159,47 @@ def parse(pattern: str) -> tuple:
             if name not in TOKENS:
                 known = ", ".join("{" + t + "}" for t in TOKENS)
                 raise NamingError(f"Unknown token “{{{name}}}”. Available: {known}.")
-            if text:
-                stack[-1].append(text)
-                text = ""
             stack[-1].append(_Token(name, fallback if sep else None))
             i = end + 1
             continue
         if char == "}":
             raise NamingError("A “}” has no matching “{”.")
         if char == "[":
-            if text:
-                stack[-1].append(text)
-                text = ""
             stack.append([])
         elif char == "]":
             if len(stack) == 1:
                 raise NamingError("A “]” has no matching “[”.")
-            if text:
-                stack[-1].append(text)
-                text = ""
             group = _Group(tuple(stack.pop()))
             stack[-1].append(group)
         else:
-            text += char
+            stack[-1].append(char)
         i += 1
     if len(stack) > 1:
         raise NamingError("A “[” is not closed with “]”.")
-    if text:
-        stack[0].append(text)
     return tuple(stack[0])
 
 
-def _expand(nodes: tuple, values: dict[str, str]) -> str | None:
-    """The nodes as text, or None when a token without a fallback is empty."""
+def _expand(nodes: tuple, values: dict[str, str], *, in_group: bool = False) -> str:
+    """The nodes as text. An empty token empties the optional group it is in; outside any group
+    it just leaves its place empty."""
     out = []
     for node in nodes:
         if isinstance(node, str):
             out.append(node)
-        elif isinstance(node, _Token):
-            value = values.get(node.name, "")
-            if not value and node.fallback is not None:
-                value = clean(node.fallback)
-            if not value:
-                return None
-            out.append(value)
-        else:
-            out.append(_expand(node.nodes, values) or "")
-    return "".join(out)
-
-
-def _expand_top(nodes: tuple, values: dict[str, str]) -> str:
-    """Like _expand, but an empty token outside any group just leaves its place empty."""
-    out = []
-    for node in nodes:
-        if isinstance(node, _Token):
-            value = values.get(node.name, "")
-            out.append(value or (clean(node.fallback) if node.fallback is not None else ""))
         elif isinstance(node, _Group):
-            out.append(_expand(node.nodes, values) or "")
+            out.append(_expand(node.nodes, values, in_group=True))
         else:
-            out.append(node)
+            value = values[node.name] or clean(node.fallback)
+            if in_group and not value:
+                return ""
+            out.append(value)
     return "".join(out)
 
 
 def split(pattern: str, fields: BookFields) -> tuple[list[str], str]:
     """The folders and the file name (without extension) for ``fields``."""
     values = fields.values()
-    text = _expand_top(parse(pattern), values)
+    text = _expand(parse(pattern), values)
     parts = [_clean_segment(part) for part in text.split("/")]
     name = parts.pop() or _clean_segment(values["title"])
     return [p for p in parts if p], name
@@ -244,6 +230,6 @@ def validate(pattern: str) -> str:
     nodes = parse(pattern)
     if not any(isinstance(n, (_Token, _Group)) for n in nodes):
         raise NamingError("The pattern has no tokens, so every book would get the same name.")
-    if not clean(_expand_top(nodes, SAMPLE.values()).rsplit("/", 1)[-1]):
+    if not clean(_expand(nodes, SAMPLE.values()).rsplit("/", 1)[-1]):
         raise NamingError("The pattern must end with a file name, not with “/”.")
     return pattern

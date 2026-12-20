@@ -42,7 +42,7 @@ class LibraryScanner:
         self._storage = storage
         self._state_file = state_file
         # Held by scans, and by bulk renames (``renaming.Renamer``), which must not overlap.
-        self._lock = self.lock = threading.Lock()
+        self.lock = threading.Lock()
         self._state_lock = threading.Lock()
         self._started_at = 0.0
         self.last_result: ScanResult | None = None
@@ -56,7 +56,7 @@ class LibraryScanner:
 
     @property
     def running(self) -> bool:
-        return self._lock.locked()
+        return self.lock.locked()
 
     def _state(self) -> dict:
         try:
@@ -127,7 +127,7 @@ class LibraryScanner:
     def run_scan(self, user_id: int | None = None) -> ScanResult | None:
         """Scan now and wait for it: ``user_id``'s folder, or every folder when None.
         Returns None if a scan is already running."""
-        if not self._lock.acquire(blocking=False):
+        if not self.lock.acquire(blocking=False):
             return None
         try:
             self._started_at = time.monotonic()
@@ -148,7 +148,7 @@ class LibraryScanner:
             self.last_result = result
             return result
         finally:
-            self._lock.release()
+            self.lock.release()
 
     def _users(self, db, user_id: int | None) -> list[User]:
         if self.shared:
