@@ -22,7 +22,7 @@
 #reader { position: fixed; inset: 0; }
 /* The status lines lie over the book without taking room from it: in page mode they sit in the
    page's top and bottom margin, in scroll mode only their elements cover the text beneath. These
-   keep the chapter hint, the bar editor and, in full screen, the bars' buttons clear of them. */
+   only keep the chapter hint and the bar editor clear of them. */
 .has-status-top { --rs-top: var(--rs-height); }
 .has-status-bottom { --rs-bottom: var(--rs-height); }
 foliate-view { display: block; width: 100%; height: 100%; }
@@ -59,8 +59,8 @@ foliate-view { display: block; width: 100%; height: 100%; }
 
 /* ---------- Status lines ---------- */
 /* Thin always-on strips with small muted text (clock, pages). They sit at the screen edges while
-   reading and join the bars when those show. The strip itself is see-through and lets taps through
-   to the book; only each element gets the reading background behind it. */
+   reading and move just inside the bars when those show. The strip itself is see-through and lets
+   taps through to the book; only each element gets the reading background behind it. */
 .reader-status-line {
   /* a phone with a camera cutout has rounded corners too: keep the text clear of them */
   --cutout: max(env(safe-area-inset-top, 0px), env(safe-area-inset-left, 0px), env(safe-area-inset-right, 0px));
@@ -88,27 +88,20 @@ foliate-view { display: block; width: 100%; height: 100%; }
    so whoever has something behind it adds a fixed space. */
 .reader-status-top { top: 0; }
 .reader-status-bottom { bottom: 0; padding-bottom: var(--safe-bottom); }
-/* Joining the bars: normally a line moves just inside its bar, and the dividing border moves to the
+/* With the bars shown, a line moves just inside its bar, and the dividing border moves to the
    line's outer edge. */
-@media not all and (display-mode: fullscreen) {
-  .bars-visible.has-status-top .reader-bar-top { border-bottom-color: transparent; }
-  .bars-visible.has-status-bottom .reader-bar-bottom { border-top-color: transparent; }
-  .bars-visible .reader-status-top {
-    border-bottom: 1px solid var(--rb-border); transform: translateY(var(--rb-top-h, 0px));
-  }
-  /* the bar already covers the safe area, so the line only moves by the rest of its height */
-  .bars-visible .reader-status-bottom {
-    border-top: 1px solid var(--rb-border);
-    transform: translateY(calc(var(--safe-bottom) - var(--rb-bottom-h, 0px)));
-  }
+.bars-visible.has-status-top .reader-bar-top { border-bottom-color: transparent; }
+.bars-visible.has-status-bottom .reader-bar-bottom { border-top-color: transparent; }
+.bars-visible .reader-status-top {
+  border-bottom: 1px solid var(--rb-border); transform: translateY(var(--rb-top-h, 0px));
 }
-/* In full screen it stays at the screen's edge and the bar's buttons come inside it, without room
-   for the camera either. */
-@media (display-mode: fullscreen) {
-  .reader-status-line { z-index: 31; }
-  .reader-bar-top { padding-top: max(6px, var(--rs-top, 0px)); }
-  .reader-bar-bottom { padding-bottom: max(6px, var(--rs-bottom, 0px)); }
+/* the bar already covers the safe area, so the line only moves by the rest of its height */
+.bars-visible .reader-status-bottom {
+  border-top: 1px solid var(--rb-border);
+  transform: translateY(calc(var(--safe-bottom) - var(--rb-bottom-h, 0px)));
 }
+/* In full screen the top bar keeps no room for the camera, like the bottom bar for the gesture bar. */
+@media (display-mode: fullscreen) { .reader-bar-top { padding-top: 6px; } }
 .reader-status-line .rb-text { font-size: inherit; color: inherit; }
 .reader-status-line .rb-title, .reader-status-line .rb-counter { padding: 3px 4px; }
 .reader-status-line .rb-btn { min-width: 22px; height: 22px; padding: 0 4px; font-size: 12px; color: inherit; }
