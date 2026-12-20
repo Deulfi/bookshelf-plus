@@ -2,7 +2,7 @@
 // status lines (layout.statusTop / statusBottom): thin, always-on text strips between the bars
 // and the book, for a clock or page numbers while the bars are hidden. They take no room from
 // the book (see reader.css). When the bars show, the lines join them, so they stay in sight.
-import { layoutItems, warn } from './config.js'
+import { canGoFullScreen, layoutItems, warn } from './config.js'
 import { create, isRepeatable } from './elements/index.js'
 import { TapMap, findPattern } from './tap-pattern.js'
 
@@ -17,14 +17,11 @@ const ACTIONS = {
 
 // "Full screen while reading" (a reader setting, on by default) uses the Fullscreen API: the first
 // tap that leaves the bars hidden enters it, and so does turning the setting on. Touch devices only:
-// with a mouse it would start on an ordinary click (the Full screen bar button works everywhere).
+// with a mouse it would start on an ordinary click (the Full screen bar button works there).
 const inFullScreen = () =>
     Boolean(document.fullscreenElement) || matchMedia('(display-mode: fullscreen)').matches
 
-const immersiveContext = () =>
-    document.fullscreenEnabled &&
-    matchMedia('(pointer: coarse)').matches &&
-    !matchMedia('(display-mode: fullscreen)').matches
+const immersiveContext = () => canGoFullScreen() && matchMedia('(pointer: coarse)').matches
 
 export class Bars {
     #bars

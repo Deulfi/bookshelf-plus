@@ -12,6 +12,12 @@ export function pageIcons() {
     return name => icons.get(name)?.cloneNode(true) ?? null
 }
 
+/** Whether the page can turn full screen on and off: not on iPhones, which have none for pages, and
+ *  not in the installed app on phones and tablets, which is always in full screen (a PC's browser
+ *  reports the same mode after F11). */
+export const canGoFullScreen = () => document.fullscreenEnabled && (document.fullscreenElement
+    || !matchMedia('(display-mode: fullscreen) and (pointer: coarse)').matches)
+
 /** Every settings control, flattened from all sections. */
 export function allControls(config) {
     return (config.settings?.sections ?? []).flatMap(section => section.controls ?? [])

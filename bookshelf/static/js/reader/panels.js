@@ -1,6 +1,6 @@
 // Side panels: table of contents, search and the settings panel (generated from
 // config.settings).
-import { controlOptions } from './config.js'
+import { canGoFullScreen, controlOptions } from './config.js'
 import { MAX_NAME, automaticName, customName, setCustomName } from './device.js'
 
 export class Panels extends EventTarget {
@@ -479,7 +479,7 @@ export function buildSettings(container, config, prefs, { onArrangeBars, onTapPr
         for (const control of section.controls ?? []) {
             // browsers only offer the wake lock over HTTPS (or on localhost)
             if (control.key === 'keepAwake' && !navigator.wakeLock) continue
-            if (control.key === 'fullScreen' && !document.fullscreenEnabled) continue // iPhones
+            if (control.key === 'fullScreen' && !canGoFullScreen()) continue
             const factory = controls[control.type]
             if (!factory) {
                 console.warn('[reader] unknown control type', control.type)

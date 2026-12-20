@@ -1,4 +1,5 @@
 // Simple bar elements: space, exit, titles and the buttons that open panels or switch modes.
+import { canGoFullScreen } from '../config.js'
 
 export const spacer = {
     id: 'spacer',
@@ -139,9 +140,7 @@ export const fullscreen = {
     icon: 'maximize',
     options: [showLabel],
     create(ctx, o) {
-        // iOS Safari/WebKit has no element fullscreen, so the button renders nothing there;
-        // on iOS the install-to-home-screen PWA is the way to lose the browser chrome.
-        if (!document.fullscreenEnabled) return null
+        if (!canGoFullScreen()) return null
         const label = o.label || 'Full screen'
         const el = ctx.ui.button(ctx, {
             icon: o.icon || 'maximize', label, showLabel: o.showLabel,

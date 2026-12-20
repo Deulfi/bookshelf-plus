@@ -96,6 +96,10 @@ strong { font-weight: 650; }
   -webkit-backdrop-filter: saturate(1.4) blur(14px);
   border-bottom: 1px solid var(--border);
 }
+/* A camera at the side in landscape; only the full-screen app has the page under it. */
+@media (display-mode: fullscreen) {
+  .topbar { padding-inline: env(safe-area-inset-left) env(safe-area-inset-right); }
+}
 .topbar-inner {
   max-width: 1200px;
   margin: 0 auto;
