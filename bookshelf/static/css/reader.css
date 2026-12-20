@@ -22,7 +22,7 @@
 #reader { position: fixed; inset: 0; }
 /* The status lines lie over the book without taking room from it: in page mode they sit in the
    page's top and bottom margin, in scroll mode only their elements cover the text beneath. These
-   only keep the chapter hint and the bar editor clear of them. */
+   keep the chapter hint, the bar editor and, in full screen, the bars' buttons clear of them. */
 .has-status-top { --rs-top: var(--rs-height); }
 .has-status-bottom { --rs-bottom: var(--rs-height); }
 foliate-view { display: block; width: 100%; height: 100%; }
@@ -51,7 +51,7 @@ foliate-view { display: block; width: 100%; height: 100%; }
 }
 .reader-bar-bottom {
   bottom: 0; border-top: 1px solid var(--rb-border);
-  padding-bottom: max(6px, env(safe-area-inset-bottom));
+  padding-bottom: max(6px, var(--safe-bottom));
   transform: translateY(100%); opacity: 0;
 }
 .bars-visible .reader-bar { transform: none; opacity: 1; }
@@ -59,13 +59,16 @@ foliate-view { display: block; width: 100%; height: 100%; }
 
 /* ---------- Status lines ---------- */
 /* Thin always-on strips with small muted text (clock, pages). They sit at the screen edges while
-   reading and move just inside the bars when those show. The strip itself is see-through and lets
-   taps through to the book; only each element gets the reading background behind it. */
+   reading and join the bars when those show. The strip itself is see-through and lets taps through
+   to the book; only each element gets the reading background behind it. */
 .reader-status-line {
+  /* a phone with a camera cutout has rounded corners too: keep the text clear of them */
+  --cutout: max(env(safe-area-inset-top, 0px), env(safe-area-inset-left, 0px), env(safe-area-inset-right, 0px));
+  --corner: calc(12px + min(var(--cutout) / 4, 12px));
   position: fixed; left: 0; right: 0; z-index: 29;
   display: flex; align-items: center; gap: 2px;
   height: var(--rs-height); box-sizing: content-box;
-  padding: 0 max(12px, env(safe-area-inset-right)) 0 max(12px, env(safe-area-inset-left));
+  padding: 0 max(var(--corner), env(safe-area-inset-right)) 0 max(var(--corner), env(safe-area-inset-left));
   color: var(--rb-muted); pointer-events: none;
   font-size: 12px; line-height: 1; user-select: none;
   transition: transform 0.22s ease;
@@ -75,34 +78,36 @@ foliate-view { display: block; width: 100%; height: 100%; }
   padding-block: 3px;
 }
 .reader-status-line > .rb-spacer { pointer-events: none; background: none; }
-/* With the bars shown, a line joins its bar: the bar's background runs on under it, and the
-   dividing border moves to the line's outer edge. */
 .bars-visible .reader-status-line {
   background: color-mix(in srgb, var(--rb-surface) 94%, transparent);
   backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
 }
 .bars-visible .reader-status-line > * { background: none; }
-.bars-visible.has-status-top .reader-bar-top { border-bottom-color: transparent; }
-.bars-visible.has-status-bottom .reader-bar-bottom { border-top-color: transparent; }
-.bars-visible .reader-status-top { border-bottom: 1px solid var(--rb-border); }
-.bars-visible .reader-status-bottom { border-top: 1px solid var(--rb-border); }
 /* In portrait the top line sits beside the camera, at the edge like the book's text, not below
-   the cutout where it would lie in the middle of the text. With a cutout (--cutout > 0) it keeps
-   clear of the rounded corners.
-   shortcut: a long title may pass behind a camera in the middle of the screen; browsers don't say
-   where the camera is (it may as well be in a corner), so the title gets the whole line. */
-.reader-status-top {
-  --cutout: env(safe-area-inset-top, 0px);
-  --corner: calc(12px + min(var(--cutout) / 4, 12px));
-  top: 0;
-  padding-left: max(var(--corner), env(safe-area-inset-left));
-  padding-right: max(var(--corner), env(safe-area-inset-right));
+   the cutout where it would lie in the middle of the text. Browsers don't say where the camera is,
+   so whoever has something behind it adds a fixed space. */
+.reader-status-top { top: 0; }
+.reader-status-bottom { bottom: 0; padding-bottom: var(--safe-bottom); }
+/* Joining the bars: normally a line moves just inside its bar, and the dividing border moves to the
+   line's outer edge. */
+@media not all and (display-mode: fullscreen) {
+  .bars-visible.has-status-top .reader-bar-top { border-bottom-color: transparent; }
+  .bars-visible.has-status-bottom .reader-bar-bottom { border-top-color: transparent; }
+  .bars-visible .reader-status-top {
+    border-bottom: 1px solid var(--rb-border); transform: translateY(var(--rb-top-h, 0px));
+  }
+  /* the bar already covers the safe area, so the line only moves by the rest of its height */
+  .bars-visible .reader-status-bottom {
+    border-top: 1px solid var(--rb-border);
+    transform: translateY(calc(var(--safe-bottom) - var(--rb-bottom-h, 0px)));
+  }
 }
-.reader-status-bottom { bottom: 0; padding-bottom: env(safe-area-inset-bottom); }
-.bars-visible .reader-status-top { transform: translateY(var(--rb-top-h, 0px)); }
-/* the bar already covers the safe area, so the line only moves by the rest of its height */
-.bars-visible .reader-status-bottom {
-  transform: translateY(calc(env(safe-area-inset-bottom) - var(--rb-bottom-h, 0px)));
+/* In full screen it stays at the screen's edge and the bar's buttons come inside it, without room
+   for the camera either. */
+@media (display-mode: fullscreen) {
+  .reader-status-line { z-index: 31; }
+  .reader-bar-top { padding-top: max(6px, var(--rs-top, 0px)); }
+  .reader-bar-bottom { padding-bottom: max(6px, var(--rs-bottom, 0px)); }
 }
 .reader-status-line .rb-text { font-size: inherit; color: inherit; }
 .reader-status-line .rb-title, .reader-status-line .rb-counter { padding: 0 4px; }
@@ -203,7 +208,7 @@ button.rb-tick { cursor: pointer; }
 /* A slim pill at the very edge of the screen, over the status line's band (or the page margin)
    rather than over the text; with the bars shown it sits on their inner edge instead. */
 .chapter-hint {
-  position: fixed; left: 50%; z-index: 35; bottom: calc(env(safe-area-inset-bottom) + 2px);
+  position: fixed; left: 50%; z-index: 35; bottom: calc(var(--safe-bottom) + 2px);
   transform: translate(-50%, 8px); opacity: 0; pointer-events: none;
   display: grid; gap: 3px; justify-items: center;
   padding: 4px 12px 5px; border-radius: 999px; line-height: 1.2;
@@ -250,7 +255,7 @@ button.rb-tick { cursor: pointer; }
   border-bottom: 1px solid var(--rb-border);
 }
 .panel-head h2 { font-size: 16px; }
-.panel-body { flex: 1; overflow: auto; padding: 8px 18px max(24px, env(safe-area-inset-bottom)); }
+.panel-body { flex: 1; overflow: auto; padding: 8px 18px max(24px, var(--safe-bottom)); }
 
 .toc ol { list-style: none; margin: 0; padding: 0; }
 .toc ol ol { padding-left: 14px; }
@@ -280,12 +285,13 @@ button.rb-tick { cursor: pointer; }
   --le-room: calc(var(--rb-height) + max(var(--rs-top, 0px), var(--rs-bottom, 0px)) + 12px);
   top: 50%; bottom: auto; left: 50%; transform: translate(-50%, -50%);
   width: min(620px, calc(100vw - 24px));
-  max-height: calc(100dvh - 2 * var(--le-room) - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+  max-height: calc(100dvh - 2 * var(--le-room) - env(safe-area-inset-top) - var(--safe-bottom));
   border: 1px solid var(--rb-border); border-radius: var(--radius);
 }
+.reader-panel-center .panel-head { padding-top: 10px; } /* not at the screen's edge: no camera here */
 .reader-panel-center .panel-body { flex: 0 1 auto; min-height: 0; padding-bottom: 18px; }
-body[data-panel="bars"] .reader-bar,
-body[data-panel="bars"] .reader-status-line { z-index: 45; }
+body[data-panel="bars"] .reader-bar { z-index: 45; }
+body[data-panel="bars"] .reader-status-line { z-index: 46; }
 body[data-panel="bars"] .reader-scrim { background: rgb(0 0 0 / 0.18); }
 
 /* One visual language: every section has the same small heading; the two bar strips look like

@@ -1,8 +1,7 @@
 // Top and bottom bars built from config.layout, with auto-hide and tap zones, and the two
 // status lines (layout.statusTop / statusBottom): thin, always-on text strips between the bars
 // and the book, for a clock or page numbers while the bars are hidden. They take no room from
-// the book (see reader.css). When the bars show, the lines move along with them, so they stay in
-// sight.
+// the book (see reader.css). When the bars show, the lines join them, so they stay in sight.
 import { layoutItems, warn } from './config.js'
 import { create, isRepeatable } from './elements/index.js'
 import { TapMap, findPattern } from './tap-pattern.js'
