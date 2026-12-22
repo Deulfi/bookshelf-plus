@@ -24,6 +24,8 @@ const inFullScreen = () =>
 
 const immersiveContext = () => canGoFullScreen() && matchMedia('(pointer: coarse)').matches
 
+const SWITCH_MS = 1000 // full screen ending this close to an app switch was ended by it
+
 export class Bars {
     #bars
     #lines
@@ -33,6 +35,8 @@ export class Bars {
     #timer = null
     #ctx
     #immersiveDone = false // full screen asked for or entered once this session; don't ask again
+    #leftAt = -Infinity // when full screen last ended
+    #backAt = -Infinity // when the reader was last switched back to
 
     constructor(ctx, layout) {
         this.#ctx = ctx
@@ -65,7 +69,17 @@ export class Bars {
         }
         document.addEventListener('fullscreenchange', () => {
             if (document.fullscreenElement) this.#immersiveDone = true
+            else {
+                this.#leftAt = performance.now()
+                if (document.hidden || this.#leftAt - this.#backAt < SWITCH_MS) this.#immersiveDone = false
+            }
             this.#applyLines()
+        })
+        // Switching to another app ends full screen, just before, during or after the switch.
+        // The reader didn't choose that, so the next tap enters it again.
+        document.addEventListener('visibilitychange', () => {
+            if (!document.hidden) this.#backAt = performance.now()
+            else if (performance.now() - this.#leftAt < SWITCH_MS) this.#immersiveDone = false
         })
         matchMedia('(display-mode: fullscreen)').addEventListener('change', () => this.#applyLines())
         this.#build(layout)
@@ -124,10 +138,10 @@ export class Bars {
         this.show(false)
     }
 
-    /** Enter full screen on the first tap that leaves the bars hidden, at most once per session: the
-     *  browser shows its "exit full screen" message on every entry, and a reader who left full
-     *  screen wants to stay out. It needs a recent tap; without one (the first auto-hide) the
-     *  request fails silently and the next tap tries again. */
+    /** Enter full screen on the first tap that leaves the bars hidden, at most once until
+     *  another app ends it: the browser shows its "exit full screen" message on every entry, and a
+     *  reader who left full screen wants to stay out. It needs a recent tap; without one (the first
+     *  auto-hide) the request fails silently and the next tap tries again. */
     #goImmersive() {
         if (!this.#ctx.prefs.get('fullScreen') || !immersiveContext()) return
         if (this.#immersiveDone || document.fullscreenElement) return

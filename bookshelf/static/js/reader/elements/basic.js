@@ -173,7 +173,8 @@ export const fullscreen = {
 
 // Pins the screen to the orientation it has now (per browser, kept for the next visit). Browsers
 // only lock the orientation in full screen (or in the installed app), and they drop the lock when
-// full screen ends, so the pin is applied again each time the reader enters full screen.
+// full screen ends or another app is opened, so the pin is applied again each time the reader enters
+// full screen or comes back.
 const ORIENTATION_KEY = 'bookshelf-reader-orientation'
 const canLockOrientation = () =>
     typeof screen.orientation?.lock === 'function' && matchMedia('(pointer: coarse)').matches
@@ -248,9 +249,19 @@ export const orientationLock = {
         }
         // Full screen entered some other way (immersive reading, the Full screen button): pin again.
         const onFullscreen = () => { if (document.fullscreenElement) apply() }
+        const onVisible = () => {
+            if (pinned && !document.hidden && (document.fullscreenElement || appFullScreen())) apply()
+        }
         document.addEventListener('fullscreenchange', onFullscreen)
-        if (pinned && (document.fullscreenElement || appFullScreen())) apply()
+        document.addEventListener('visibilitychange', onVisible)
+        onVisible()
         sync()
-        return { el, destroy: () => document.removeEventListener('fullscreenchange', onFullscreen) }
+        return {
+            el,
+            destroy() {
+                document.removeEventListener('fullscreenchange', onFullscreen)
+                document.removeEventListener('visibilitychange', onVisible)
+            },
+        }
     },
 }
