@@ -1,11 +1,10 @@
 {#- The book page's web source buttons. While a fetch runs they poll its status, which also moves
-    the fetch along; the answer is empty (204) until it ends, then these buttons with the result. -#}
+    the fetch along; the answer is empty (204) until it ends, then these buttons, with the result as a toast. -#}
 <div class="book-webnovel" id="book-webnovel"{% if webnovel.state == 'running' %} hx-post="/webnovels/{{ webnovel.id }}/status" hx-vals='{"view": "book"}' hx-trigger="load, every 10s" hx-target="this" hx-swap="outerHTML"{% endif %}>
   {% if webnovel.state == 'running' %}
-  <a class="btn" href="/webnovels" title="A fetch from the web source is running">{{ icon('sync', 18) }} Fetching…</a>
   <form method="post" action="/webnovels/{{ webnovel.id }}/cancel">
     <input type="hidden" name="next" value="/books/{{ webnovel.book_id }}">
-    <button class="btn" title="Stop this fetch">{{ icon('x', 18) }} Cancel fetch</button>
+    <button class="btn" title="Click to cancel the fetch">{{ icon('sync', 18) }} Fetching…</button>
   </form>
   {% elif webnovel.state in ('failed', 'canceled') %}
   <form method="post" action="/webnovels/{{ webnovel.id }}/retry">
@@ -18,5 +17,4 @@
     <button class="btn" title="Fetch new chapters from the web source">{{ icon('sync', 18) }} Check for new chapters</button>
   </form>
   {% endif %}
-  {% if fetch_ended %}<span class="book-webnovel-result muted small" role="status">{{ webnovel.message }}</span>{% endif %}
 </div>

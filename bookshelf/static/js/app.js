@@ -112,6 +112,9 @@
     setTimeout(() => element.remove(), AUTO_HIDE_MS);
   }
 
+  // A response can ask for one with the HX-Trigger header.
+  document.addEventListener("toast", ({ detail }) => toast(detail.message, detail.error));
+
   /* ---------- Rows that scroll sideways ---------- */
 
   // Horizontally scrolling areas that should start at their end (e.g. the reading calendar).

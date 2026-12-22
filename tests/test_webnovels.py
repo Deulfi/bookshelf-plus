@@ -7,6 +7,7 @@ state machine, the real EPUB ingest (import_book / replace_file) and the templat
 from __future__ import annotations
 
 import errno
+import json
 import re
 from pathlib import Path
 
@@ -755,13 +756,16 @@ def test_the_book_page_follows_its_fetch(configured_client: TestClient) -> None:
     _use(configured_client, fake)
     page = configured_client.post(f"/webnovels/{rid}/refresh", data={"next": f"/books/{book_id}"})
     assert "Fetching…" in page.text and f'hx-post="/webnovels/{rid}/status"' in page.text
+    assert "Cancel fetch" not in page.text  # one button: Fetching… cancels
 
     status = f"/webnovels/{rid}/status"
     assert configured_client.post(status, data={"view": "book"}).status_code == 204
     fake.jobs["job-latest"] = _done()
-    buttons = configured_client.post(status, data={"view": "book"}).text
-    assert "Check for new chapters" in buttons and "No new chapters (3 chapters)." in buttons
-    assert "hx-post" not in buttons
+    ended = configured_client.post(status, data={"view": "book"})
+    assert "Check for new chapters" in ended.text and "hx-post" not in ended.text
+    assert json.loads(ended.headers["HX-Trigger"]) == {
+        "toast": {"message": "No new chapters (3 chapters).", "error": False}
+    }
 
 
 def test_a_disk_error_fails_the_import_instead_of_downloading_for_ever(

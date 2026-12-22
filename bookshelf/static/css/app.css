@@ -638,7 +638,6 @@ textarea.input { height: auto; min-height: 120px; padding: 10px 12px; line-heigh
 .chapter-list button:hover { background: var(--surface-2); }
 .chapter-list button[aria-current] { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
 .book-webnovel { display: contents; }
-.book-webnovel-result { align-self: center; overflow-wrap: anywhere; }
 .input-suffix { display: flex; align-items: center; gap: 10px; }
 .input-suffix .input { max-width: 140px; }
 .input-suffix span { color: var(--muted); white-space: nowrap; }
@@ -855,7 +854,6 @@ code:not(.copy-value) { padding: 1px 6px; border-radius: 6px; background: var(--
   .actions { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
   .actions form, .actions .btn { width: 100%; min-width: 0; }
   .actions .btn { white-space: normal; }  /* let a long button label wrap instead of overflowing */
-  .book-webnovel-result { grid-column: 1 / -1; }
   .btn-copy span { display: none; }
   .setting-row > form:has(.setting-control), .btn.setting-control, .select.setting-control { width: 100%; }
   .setting-inline { width: 100%; }

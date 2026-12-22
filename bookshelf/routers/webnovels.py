@@ -7,6 +7,7 @@ lncrawl, so a busy or unreachable server can't hold up the page."""
 
 from __future__ import annotations
 
+import json
 import re
 from typing import Annotated
 
@@ -95,12 +96,16 @@ def webnovel_status(
     view: Annotated[str, Form()] = "card",
 ) -> Response:
     """Advance one import and return its card (htmx polling target), or with ``view=book`` the
-    book page's buttons once the fetch has ended."""
+    book page's buttons once the fetch has ended, with the result as a toast."""
     imports.advance(db, record)
     if view == "book":
         if record.state == "running":
             return Response(status_code=204)  # nothing to swap; keeps polling
-        return render(request, "partials/book_webnovel.html", webnovel=record, fetch_ended=True)
+        response = render(request, "partials/book_webnovel.html", webnovel=record)
+        if record.message:
+            toast = {"message": record.message, "error": record.state == "failed"}
+            response.headers["HX-Trigger"] = json.dumps({"toast": toast})
+        return response
     return render(request, "partials/webnovel_card.html", item=record)
 
 
