@@ -326,7 +326,7 @@ def hours(db: Session, user_id: int) -> Iterator[tuple[int, int]]:
 def book_times(
     db: Session, user_id: int, *, documents: list[str] | None = None, limit: int | None = None
 ) -> dict[str, BookTime]:
-    """Reading time per book: for the given documents, or the most recently read ones."""
+    """Reading time per book: for the given documents, or the library's most recently read ones."""
     if documents is not None and len(documents) > IN_CHUNK:
         # SQLite caps the parameters of one statement; ask in chunks.
         merged: dict[str, BookTime] = {}
@@ -356,7 +356,8 @@ def book_times(
     if documents is not None:
         statement = statement.where(WebReadingTime.document.in_(documents))
     if limit is not None:
-        statement = statement.limit(limit)
+        # The time of a removed book stays in the totals, but there is no title left to list.
+        statement = statement.where(Book.id.is_not(None)).limit(limit)
     return {
         document: BookTime(document, int(seconds or 0), last_read or 0, title, author or None)
         for document, seconds, last_read, title, author in db.execute(statement)

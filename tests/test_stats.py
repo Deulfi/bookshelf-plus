@@ -239,6 +239,19 @@ def test_web_time_merges_with_koreader(admin_client: TestClient) -> None:
     assert book.seconds_left(0.5) == 60 * 50  # KOReader's 60 s/page, web time left out
 
 
+def test_removed_book_keeps_its_time_but_is_not_listed(admin_client: TestClient) -> None:
+    kept = upload(admin_client, "a.epub", make_epub(title="Dracula")).json()["id"]
+    removed = upload(admin_client, "b.epub", make_epub(title="Emma")).json()["id"]
+    _put_position(admin_client, kept, 20 * 60)
+    _put_position(admin_client, removed, 5 * 60)
+    with admin_client.app.state.sessionmaker() as db:
+        db.delete(db.get(Book, removed))
+        db.commit()
+    stats = _load(admin_client, _admin_id(admin_client), ZoneInfo("UTC"))
+    assert [b.title for b in stats.books] == ["Dracula"]
+    assert stats.total_seconds == 25 * 60
+
+
 # --- Reading sessions --------------------------------------------------------------------------
 
 

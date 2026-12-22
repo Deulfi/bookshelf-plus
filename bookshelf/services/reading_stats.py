@@ -250,7 +250,7 @@ def _combine(
     if logged:
         last_read.append(from_timestamp(logged.last_read))
     return StatsBook(
-        title=koreader.title if koreader else logged.title or "Removed from the library",
+        title=koreader.title if koreader else logged.title or "",
         authors=koreader.authors if koreader else logged.author,
         md5=koreader.md5 if koreader else logged.document,
         seconds=(koreader.seconds if koreader else 0) + web_seconds,
