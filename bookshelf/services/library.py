@@ -26,7 +26,7 @@ from .metadata import BookMetadata, extract_metadata
 logger = logging.getLogger(__name__)
 
 STATUSES = ("all", "unfinished", "reading", "unread", "finished")
-SORTS = ("recent", "title", "author", "last_read")
+SORTS = ("recent", "updated", "title", "author", "last_read")
 FINISHED_THRESHOLD = 0.98
 # Books with at least this many spine items (≈ chapters) — web novels — are "finished" only
 # when the position is in the last chapter, not merely past FINISHED_THRESHOLD by percentage.
@@ -318,6 +318,7 @@ def _switch_to_file(
         document_hash=document_hash,
         filename=filename,
     )
+    book.file_updated_at = utcnow()
     progress.move_book_progress(db, book, old_ids, outline)
     reading_log.move_document(db, book.user_id, old_ids[0], document_hash)
     db.commit()
@@ -584,8 +585,10 @@ _ENTRY = (Book, _by_hash, _by_name, _status)  # what a BookEntry is made of
 _search_text = func.casefold(
     Book.title + " " + func.coalesce(Book.author, "") + " " + func.coalesce(Book.series, "")
 )
+_file_date = func.coalesce(Book.file_updated_at, Book.created_at)  # newest version, or added
 _ORDER_BY = {
     "recent": (Book.created_at.desc(), Book.id.desc()),
+    "updated": (_file_date.desc(), Book.id.desc()),
     "title": (func.casefold(Book.title), Book.id),
     "author": (
         Book.author_sort.is_(None),
@@ -698,6 +701,7 @@ def _find_grouped(
             func.row_number().over(partition_by=part, order_by=in_series).label("rank"),
             func.count().over(partition_by=part).label("size"),
             func.max(Book.created_at).over(partition_by=part).label("added"),
+            func.max(_file_date).over(partition_by=part).label("updated"),
             func.max(_last_read).over(partition_by=part).label("read"),
             *(
                 func.lead(Book.id, n).over(partition_by=part, order_by=in_series).label(f"prev{n}")
@@ -710,6 +714,7 @@ def _find_grouped(
     inner = apply(inner).subquery("grouped")
     order = {
         "recent": (inner.c.added.desc(), Book.id.desc()),
+        "updated": (inner.c.updated.desc(), Book.id.desc()),
         "title": (func.casefold(func.coalesce(Book.series, Book.title)), Book.id),
         "last_read": (inner.c.read.desc().nulls_last(), inner.c.added.desc(), Book.id.desc()),
     }
@@ -771,6 +776,13 @@ def count_device_books(db: Session, user: User, text: str = "") -> int:
     """Number of books marked for e-reader sync (matching the search ``text``)."""
     statement = _scoped(select(func.count(Book.id)).select_from(Book), user, text)
     return db.scalar(statement.where(Book.device_sync_at.is_not(None))) or 0
+
+
+def has_updated_books(db: Session, user: User) -> bool:
+    """Whether any book's file was replaced by a new version: only then "updated" differs from
+    "recent"."""
+    updated = select(Book.id).where(Book.user_id == user.id, Book.file_updated_at.is_not(None))
+    return db.scalar(updated.limit(1)) is not None
 
 
 def continue_reading(db: Session, user: User) -> list[BookEntry]:

@@ -29,6 +29,7 @@ STATUS_LABELS = {
 }
 SORT_LABELS = {
     "recent": "Recently added",
+    "updated": "Recently updated",
     "title": "Title",
     "author": "Author",
     "last_read": "Last read",

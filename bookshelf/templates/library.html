@@ -10,7 +10,7 @@
       <input id="q" type="search" name="q" value="{{ q }}" placeholder="Search title, author or series" autocomplete="off" aria-label="Search">
     </label>
     <select class="select" name="sort" aria-label="Sort by">
-      {% for key, label in sort_labels.items() %}
+      {% for key, label in sort_labels.items() if key != 'updated' or has_updates or sort == key %}
       <option value="{{ key }}" {{ 'selected' if sort == key }}>{{ label }}</option>
       {% endfor %}
     </select>

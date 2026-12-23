@@ -17,6 +17,7 @@ from bookshelf.services import library
 from bookshelf.services.reading_log import add_time
 
 from .conftest import ADMIN, make_chapter_epub, make_epub, upload
+from .test_queries import card_titles
 
 SYNC = {"x-auth-user": ADMIN[0], "x-auth-key": md5_hex(ADMIN[1])}
 POSITION = "/body/DocFragment[3]/body/p[12]"
@@ -167,6 +168,26 @@ def test_scan_picks_up_a_file_replaced_in_the_library_folder(admin_client: TestC
     with admin_client.app.state.sessionmaker() as db:
         library.sync_library(db, storage, db.scalar(select(User)))
     assert _book(admin_client, book_id).partial_md5 == new.partial_md5
+
+
+def test_recently_updated_order(admin_client: TestClient) -> None:
+    ids = [
+        upload(admin_client, f"{title}.epub", make_chapter_epub(title, 3)).json()["id"]
+        for title in ("One", "Two", "Other")
+    ]
+    assert "Recently updated" not in admin_client.get("/").text  # it would be "Recently added"
+
+    assert _replace(admin_client, ids[0], "1.epub", make_chapter_epub("One", 4)).status_code == 303
+    assert "Recently updated" in admin_client.get("/").text
+    assert card_titles(admin_client.get("/?sort=updated").text) == ["One", "Other", "Two"]
+    assert card_titles(admin_client.get("/?sort=recent").text) == ["Other", "Two", "One"]
+
+    with admin_client.app.state.sessionmaker() as db:  # a series counts by its newest file
+        db.get(Book, ids[0]).series = db.get(Book, ids[1]).series = "Saga"
+        db.commit()
+    grouped = "group_set=true&group=true"
+    assert card_titles(admin_client.get(f"/?sort=updated&{grouped}").text) == ["Saga", "Other"]
+    assert card_titles(admin_client.get(f"/?sort=recent&{grouped}").text) == ["Other", "Saga"]
 
 
 def test_book_page_has_the_replace_dialog(admin_client: TestClient) -> None:

@@ -61,6 +61,7 @@ class Book(Base):
     __table_args__ = (
         UniqueConstraint("user_id", "partial_md5"),
         Index("ix_books_user_recent", "user_id", "created_at", "id"),  # default library order
+        Index("ix_books_user_file_updated", "user_id", "file_updated_at"),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -89,6 +90,8 @@ class Book(Base):
     spine_length: Mapped[int | None]
     # When the book was marked for syncing to e-readers (OPDS /opds/sync); None = not marked.
     device_sync_at: Mapped[datetime | None]
+    # When the file was last replaced by a new version (new chapters); None = never.
+    file_updated_at: Mapped[datetime | None]
 
     created_at: Mapped[datetime] = mapped_column(default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(default=utcnow, onupdate=utcnow)

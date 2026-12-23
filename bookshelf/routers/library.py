@@ -83,6 +83,7 @@ def library_page(
         "q": q,
         "status": status,
         "sort": sort,
+        "has_updates": library.has_updated_books(db, user),
         "device": device,
         "grouped": grouped,
         "device_count": library.count_device_books(db, user, q),
