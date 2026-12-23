@@ -54,6 +54,7 @@ def test_progress_roundtrip_and_library_integration(admin_client: TestClient) ->
     library = admin_client.get("/")
     assert "Continue reading" in library.text
     assert "42%" in library.text
+    assert "Kobo Libra 2" not in library.text  # only the book page names the device
 
 
 def test_pdf_page_number_progress(admin_client: TestClient) -> None:

@@ -47,7 +47,7 @@
           <div class="book-title">{{ entry.book.title }}</div>
           {% if entry.book.author %}<div class="book-author">{{ entry.book.author }}</div>{% endif %}
           <div class="progress" role="progressbar" aria-valuenow="{{ entry.percent }}" aria-valuemin="0" aria-valuemax="100"><span style="width: {{ entry.percent }}%"></span></div>
-          <div class="continue-meta">{{ entry.percent }}% · {{ entry.last_read|timeago }}{% if entry.progress.device %} · {{ entry.progress.device }}{% endif %}</div>
+          <div class="continue-meta">{{ entry.percent }}% · {{ entry.last_read|timeago }}</div>
         </a>
       </div>
       {% endfor %}
