@@ -1,3 +1,3 @@
 """Bookshelf – a lean, self-hosted e-book library with KOReader sync and OPDS."""
 
-__version__ = "0.4.18"
+__version__ = "0.4.19"
