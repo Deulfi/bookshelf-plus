@@ -26,6 +26,9 @@ from . import naming
 # Choices offered in the settings page (minutes; 0 = only on startup and on demand).
 INTERVAL_CHOICES = ((0, "Off"), (15, "Every 15 minutes"), (60, "Every hour"), (1440, "Every day"))
 _TICK_SECONDS = 30
+# The scan at startup waits this long: the request that a container was started for (a sync)
+# goes first.
+START_DELAY = 10
 
 
 @dataclass
@@ -173,11 +176,13 @@ class LibraryScanner:
         return True
 
     def start(self) -> None:
-        """Scan once at startup, then follow the configured interval."""
-        self.scan_in_background()
+        """Scan once soon after startup, then follow the configured interval."""
         threading.Thread(target=self._timer_loop, daemon=True).start()
 
     def _timer_loop(self) -> None:
+        time.sleep(START_DELAY)
+        while self.run_scan() is None:  # someone's own scan, or a bulk rename, is still running
+            time.sleep(1)
         while True:
             time.sleep(_TICK_SECONDS)
             minutes = self.interval_minutes

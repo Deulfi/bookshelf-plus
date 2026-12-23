@@ -204,7 +204,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         WebnovelClient.from_settings(settings),
         max_bytes=settings.max_upload_bytes,
     )
-    scanner.start()  # scans once now, then on the interval chosen in the settings
+    scanner.start()  # scans once soon, then on the interval chosen in the settings
     return app
 
 

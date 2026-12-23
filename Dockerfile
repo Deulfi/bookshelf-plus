@@ -18,7 +18,10 @@ COPY bookshelf ./bookshelf
 RUN pip install . \
     && useradd --system --uid 1000 --home-dir /data bookshelf \
     && mkdir -p /data \
-    && chown bookshelf:bookshelf /data
+    && chown bookshelf:bookshelf /data \
+    # Keep the bytecode of everything the server imports: Python's base image and /app have none,
+    # and compiling it again at every start took about a third of the start.
+    && PYTHONDONTWRITEBYTECODE= python -c "import uvicorn, bookshelf.main"
 
 USER bookshelf
 VOLUME /data

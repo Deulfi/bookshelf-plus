@@ -12,6 +12,7 @@ from fastapi.testclient import TestClient
 from bookshelf.config import Settings
 from bookshelf.main import create_app
 from bookshelf.models import Book
+from bookshelf.services import scanner as scanner_service
 
 from .conftest import ADMIN, make_epub
 
@@ -60,6 +61,21 @@ def test_manual_scan_adds_and_removes(app_client, library_dir):
     assert result is not None and result.removed == 1
     with app.state.sessionmaker() as db:
         assert db.query(Book).count() == 1
+
+
+def test_scan_at_start_waits_for_a_running_scan(app_client, library_dir, monkeypatch):
+    _client, app = app_client
+    _add_book(library_dir)
+    monkeypatch.setattr(scanner_service, "START_DELAY", 0)
+    scanner = app.state.scanner
+    with scanner.lock:  # the Scan button, or a bulk rename
+        scanner.start()
+        time.sleep(0.1)
+        assert scanner.last_result is None
+    deadline = time.time() + 10
+    while scanner.last_result is None and time.time() < deadline:
+        time.sleep(0.02)
+    assert scanner.last_result.imported == 1
 
 
 def test_interval_is_saved_and_validated(app_client):

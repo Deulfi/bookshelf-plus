@@ -12,6 +12,7 @@ from PIL import Image
 from bookshelf import security
 from bookshelf.config import Settings
 from bookshelf.main import create_app
+from bookshelf.services import scanner
 
 ADMIN = ("admin", "secret123")
 
@@ -19,6 +20,12 @@ ADMIN = ("admin", "secret123")
 @pytest.fixture(autouse=True)
 def fast_bcrypt(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(security, "BCRYPT_ROUNDS", 4)
+
+
+@pytest.fixture(autouse=True)
+def no_scan_at_start(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Or it would run ten seconds later, during whatever test is running then."""
+    monkeypatch.setattr(scanner, "START_DELAY", 3600)
 
 
 @pytest.fixture
