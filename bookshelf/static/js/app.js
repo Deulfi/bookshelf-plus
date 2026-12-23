@@ -103,17 +103,31 @@
     });
   }
 
-  function toast(message, isError = false) {
+  /** With `stays` it has a close button and only goes away with it or when the page changes. */
+  function toast(message, isError = false, stays = false) {
     const element = document.createElement("div");
     element.className = isError ? "toast toast-error" : "toast";
     element.setAttribute("role", "status");
     element.textContent = message;
+    const close = () => element.remove();
+    if (stays) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "icon-btn toast-close";
+      button.setAttribute("aria-label", "Close");
+      button.textContent = "×";
+      button.addEventListener("click", close);
+      window.addEventListener("pagehide", close); // or the browser's Back button shows it again
+      element.append(button);
+    } else {
+      setTimeout(close, AUTO_HIDE_MS);
+    }
     document.body.append(element);
-    setTimeout(() => element.remove(), AUTO_HIDE_MS);
   }
 
-  // A response can ask for one with the HX-Trigger header.
-  document.addEventListener("toast", ({ detail }) => toast(detail.message, detail.error));
+  // A response can ask for one with the HX-Trigger header. It stays: a fetch takes minutes, so
+  // nobody may be looking when it ends.
+  document.addEventListener("toast", ({ detail }) => toast(detail.message, detail.error, true));
 
   /* ---------- Rows that scroll sideways ---------- */
 

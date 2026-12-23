@@ -144,6 +144,8 @@ strong { font-weight: 650; }
   background: var(--text); color: var(--bg); font-size: 14px; box-shadow: var(--pop-shadow);
 }
 .toast-error { background: var(--danger); color: var(--on-accent); }
+.toast:has(.toast-close) { display: flex; align-items: center; gap: 8px; width: max-content; }
+.toast .toast-close { flex: none; margin: -6px -10px -6px 0; color: inherit; font-size: 20px; line-height: 1; }
 @media (prefers-reduced-motion: reduce) { .btn-scan.is-busy .icon { animation: none; } }
 
 /* ---------- Buttons ---------- */
