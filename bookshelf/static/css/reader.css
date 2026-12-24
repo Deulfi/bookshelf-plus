@@ -335,12 +335,12 @@ body[data-panel="bars"] .reader-scrim { background: rgb(0 0 0 / 0.18); }
 /* Inside the reader the editor follows the screen: the top bar's strip on top, then the top
    status line, the elements to add in the middle, then the bottom status line and the bottom
    bar's strip. Status line strips have the reading background, like the lines themselves. */
-.reader-panel-center .layout-editor > .le-bar-top { order: 1; }
-.reader-panel-center .layout-editor > .le-bar-statusTop { order: 2; }
-.reader-panel-center .layout-editor > .le-palette-wrap { order: 3; }
-.reader-panel-center .layout-editor > .le-bar-statusBottom { order: 4; }
-.reader-panel-center .layout-editor > .le-bar-bottom { order: 5; }
-.reader-panel-center .layout-editor > .le-behaviour { order: 6; }
+.reader-panel-center .layout-editor .le-bar-top { order: 1; }
+.reader-panel-center .layout-editor .le-bar-statusTop { order: 2; }
+.reader-panel-center .layout-editor .le-palette-wrap { order: 3; }
+.reader-panel-center .layout-editor .le-bar-statusBottom { order: 4; }
+.reader-panel-center .layout-editor .le-bar-bottom { order: 5; }
+.reader-panel-center .layout-editor .le-behaviour { order: 6; }
 .reader-panel-center .layout-editor .le-bar-line .le-strip { min-height: 40px; background: var(--reader-bg); }
 /* Save and reset are icons in the window head, next to close */
 .reader-panel-center .panel-head h2 { margin-right: auto; }
@@ -356,12 +356,89 @@ body[data-panel="bars"] .reader-scrim { background: rgb(0 0 0 / 0.18); }
     grid-template-columns: minmax(0, 1fr) minmax(260px, 320px); column-gap: 20px;
     grid-template-areas: "top top" "stop stop" "palette behaviour" "sbottom sbottom" "bottom bottom";
   }
-  .reader-panel-center .layout-editor > .le-bar-top { grid-area: top; }
-  .reader-panel-center .layout-editor > .le-bar-statusTop { grid-area: stop; }
-  .reader-panel-center .layout-editor > .le-bar-statusBottom { grid-area: sbottom; }
-  .reader-panel-center .layout-editor > .le-bar-bottom { grid-area: bottom; }
-  .reader-panel-center .layout-editor > .le-palette-wrap { grid-area: palette; }
-  .reader-panel-center .layout-editor > .le-behaviour { grid-area: behaviour; align-self: start; margin-top: 22px; }
+  .reader-panel-center .layout-editor .le-bar-top { grid-area: top; }
+  .reader-panel-center .layout-editor .le-bar-statusTop { grid-area: stop; }
+  .reader-panel-center .layout-editor .le-bar-statusBottom { grid-area: sbottom; }
+  .reader-panel-center .layout-editor .le-bar-bottom { grid-area: bottom; }
+  .reader-panel-center .layout-editor .le-palette-wrap { grid-area: palette; }
+  .reader-panel-center .layout-editor .le-behaviour { grid-area: behaviour; align-self: start; margin-top: 22px; }
+}
+
+/* A phone in landscape: the window fills the room between the bars. Left the four strips, each
+   with its name beside it, right the window head above the elements to add; both sides scroll on
+   their own, so an element can be dragged across. Chips show only their name until tapped.
+   Shades separate the areas, not borders: grey window, strips in the page colour, lighter chips. */
+@media (max-height: 500px) and (orientation: landscape) {
+  .reader-panel-center {
+    --le-room: calc(var(--rb-height) + max(var(--rs-top, 0px), var(--rs-bottom, 0px)) + 5px);
+    --le-side: 250px;
+    --le-window: color-mix(in srgb, var(--reader-bg) 88%, var(--reader-fg));
+    --le-chip: color-mix(in srgb, var(--reader-bg) 76%, var(--reader-fg));
+    border: 0; background: var(--le-window);
+    width: calc(100vw - 16px - 2 * max(env(safe-area-inset-left), env(safe-area-inset-right)));
+    height: 100dvh;
+  }
+  .reader-panel-center .panel-head {
+    position: absolute; top: 0; right: 0; z-index: 1; width: var(--le-side); height: 40px;
+    padding: 0 4px 0 10px; gap: 0; border: 0;
+  }
+  .reader-panel-center .panel-head h2 { font-size: 14px; }
+  .reader-panel-center .panel-head .le-status { margin-right: auto; font-size: 12px; line-height: 1.2; }
+  .reader-panel-center .panel-head:has(.le-status:not(:empty)) h2 { display: none; }
+  .reader-panel-center .panel-body.layout-editor {
+    flex: 1; margin: 0; padding: 0; gap: 0; overflow: hidden; align-content: stretch;
+    grid-template: minmax(0, 1fr) / minmax(0, 1fr) var(--le-side); grid-template-areas: none;
+  }
+  .reader-panel-center .le-bars, .reader-panel-center .le-side {
+    display: flex; flex-direction: column; gap: 5px; padding: 6px 8px; overflow: auto; overscroll-behavior: contain;
+  }
+  .reader-panel-center .le-side { gap: 10px; margin-top: 40px; padding: 0 8px 8px 10px; }
+  .reader-panel-center .le-side > * { flex: none; }
+  .reader-panel-center .layout-editor .le-behaviour { align-self: stretch; margin-top: 0; padding: 8px 10px; }
+  .reader-panel-center .layout-editor :is(.le-strip, .le-options, .le-behaviour) {
+    border-color: transparent; background: var(--reader-bg);
+  }
+  .reader-panel-center .layout-editor .le-palette { min-height: 0; padding: 0; gap: 4px; border: 0; }
+  .reader-panel-center .layout-editor .le-palette-wrap h3 { margin-bottom: 6px; font-size: 10px; }
+  .reader-panel-center .layout-editor .le-bar {
+    flex: none; display: grid; grid-template-columns: 74px minmax(0, 1fr); align-items: center;
+  }
+  .reader-panel-center .layout-editor .le-bar-head h3 { margin: 0; font-size: 10px; line-height: 1.3; }
+  .reader-panel-center .le-bar-head .small { display: none; }
+  .reader-panel-center .layout-editor .le-options {
+    grid-column: 1 / -1; margin-top: 5px; padding: 8px 12px; gap: 8px 14px;
+    grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); align-items: end;
+  }
+  .reader-panel-center .layout-editor .le-options > strong { grid-column: 1 / -1; }
+  .reader-panel-center .layout-editor .le-options .le-option { font-size: 13px; }
+  .reader-panel-center .layout-editor .le-options .le-option-inline { min-height: 32px; }
+  .reader-panel-center .layout-editor .le-options .input { height: 32px; padding-block: 0; font-size: 13px; }
+  .reader-panel-center .layout-editor :is(.le-strip, .le-bar-line .le-strip) {
+    min-height: 0; padding: 3px; gap: 4px; border-radius: 10px;
+  }
+  .reader-panel-center .layout-editor .le-strip.is-target { border-color: var(--reader-accent); }
+  .reader-panel-center .layout-editor .le-chip {
+    min-height: 27px; gap: 0; border-color: transparent; border-radius: 8px;
+    background: var(--le-chip); font-size: 11.5px;
+  }
+  .reader-panel-center .layout-editor .le-chip.is-spacer { border-color: var(--rb-border); background: none; }
+  .reader-panel-center .layout-editor .le-placeholder { min-height: 27px; border-radius: 8px; }
+  .reader-panel-center .layout-editor .le-strip .le-chip { padding-right: 0; }
+  .reader-panel-center .layout-editor .le-handle { padding: 3px 8px; }
+  .reader-panel-center .layout-editor .le-chip:is(.is-selected, .is-open) { border-color: var(--reader-accent); }
+  /* zero width instead of display: none, so a keyboard still reaches the buttons */
+  .reader-panel-center .layout-editor .le-strip .le-chip:not(.is-selected, .is-open, :focus-within) .le-chip-tools {
+    width: 0; overflow: hidden;
+  }
+  .reader-panel-center .layout-editor .le-chip.is-selected .le-chip-tools { opacity: 1; }
+  .reader-panel-center .layout-editor .le-tool { width: 30px; height: 25px; }
+  .reader-panel-center .layout-editor .le-chip.is-used { display: none; }
+  /* swiping up or down scrolls the elements, sideways drags one to a strip */
+  .reader-panel-center .layout-editor .le-palette .le-handle { touch-action: pan-y; }
+  /* the dragged chip is outside the window: its name only here too (its width is set inline) */
+  .le-ghost { width: auto !important; min-height: 27px; padding: 0; border-radius: 8px; font-size: 11.5px; }
+  .le-ghost .le-handle { padding: 3px 8px; }
+  .le-ghost .le-chip-tools { display: none; }
 }
 
 /* the tap area at the top and bottom (shown while its field in the bar editor has focus) */

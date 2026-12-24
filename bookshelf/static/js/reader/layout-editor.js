@@ -76,6 +76,7 @@ export async function mountLayoutEditor(root, {
     let layout // { top: [{id, ...options}], bottom, statusTop, statusBottom, status, autohide, chapterFlow }
     let limits // allowed ranges of the numbers under Behaviour
     let openOptions = null // { bar, index } of the chip whose options are shown
+    let selected = null // the tapped item: a phone in landscape only shows this chip's buttons
     let dirty = false
     let expanded = !compact
     // Behaviour starts open where there is room for it (the reader's window on a wide screen)
@@ -105,6 +106,8 @@ export async function mountLayoutEditor(root, {
 
     function render() {
         const scroll = window.scrollY
+        const columns = ['.le-bars', '.le-side'] // these scroll on a phone in landscape
+        const columnScroll = columns.map(name => root.querySelector(name)?.scrollTop ?? 0)
         const parts = [mockup()]
         if (compact) parts.push(h('div', { class: 'le-compact-row' },
             h('button', {
@@ -113,7 +116,7 @@ export async function mountLayoutEditor(root, {
             }, expanded ? 'Close the bar editor' : 'Edit bars'),
             dirty ? h('span', { class: 'small muted' }, 'Unsaved changes') : null))
         if (expanded) parts.push(
-            ...BARS.map(([bar, title]) => h('div', { class: `le-bar le-bar-${bar}${isLine(bar) ? ' le-bar-line' : ''}` },
+            h('div', { class: 'le-bars' }, BARS.map(([bar, title]) => h('div', { class: `le-bar le-bar-${bar}${isLine(bar) ? ' le-bar-line' : ''}` },
                 h('div', { class: 'le-bar-head' }, h('h3', {}, title),
                     h('span', { class: 'muted small' }, `${layout[bar].length} element${layout[bar].length === 1 ? '' : 's'}`)),
                 h('ol', { class: 'le-strip', 'data-bar': bar, 'aria-label': title },
@@ -122,9 +125,8 @@ export async function mountLayoutEditor(root, {
                             ? 'Empty: no status line here. Drag elements here.'
                             : 'Empty: this bar is hidden. Drag elements here.')),
                 openOptions?.bar === bar ? optionsForm(bar, openOptions.index) : null,
-            )),
-            palette(),
-            behaviour(),
+            ))),
+            h('div', { class: 'le-side' }, palette(), behaviour()),
         )
         if (saveButton) saveButton.disabled = !dirty
         else if (expanded || dirty) parts.push(h('div', { class: 'actions le-actions' },
@@ -133,6 +135,7 @@ export async function mountLayoutEditor(root, {
             h('span', { class: 'le-status small muted', role: 'status' }),
         ))
         root.replaceChildren(...parts)
+        columns.forEach((name, i) => root.querySelector(name)?.scrollTo(0, columnScroll[i]))
         window.scrollTo({ top: scroll })
     }
 
@@ -192,7 +195,7 @@ export async function mountLayoutEditor(root, {
         const below = BAR_NAMES[position + 1]
         const lower = name => TITLES[name].toLowerCase()
         return h('li', {
-            class: `le-chip${known ? '' : ' is-unknown'}${item.id === 'spacer' ? ' is-spacer' : ''}${isOpen ? ' is-open' : ''}`,
+            class: `le-chip${known ? '' : ' is-unknown'}${item.id === 'spacer' ? ' is-spacer' : ''}${isOpen ? ' is-open' : ''}${item === selected ? ' is-selected' : ''}`,
             'data-index': index,
         },
             h('span', { class: 'le-handle', title: describe(item.id), onpointerdown: e => startDrag(e, { bar, index }) },
@@ -211,11 +214,20 @@ export async function mountLayoutEditor(root, {
                     title: below ? `Move to the ${lower(below)}` : undefined,
                     onclick: () => transfer({ bar, index }, below, Infinity) }, '↓'),
                 hasOptions ? h('button', { type: 'button', class: 'le-tool', 'aria-label': `Options for ${labelOf(item.id)}`, 'aria-expanded': String(isOpen),
-                    onclick: () => { openOptions = isOpen ? null : { bar, index }; render() } }, '⚙') : null,
+                    onclick: () => { openOptions = isOpen ? null : { bar, index }; render(); revealOptions() } }, '⚙') : null,
                 h('button', { type: 'button', class: 'le-tool le-remove', 'aria-label': `Remove ${labelOf(item.id)}`,
                     onclick: () => remove(bar, index) }, '×'),
             ),
         )
+    }
+
+    /** Scroll the strips' own column (phone in landscape) down to the options just opened. */
+    function revealOptions() {
+        const strips = root.querySelector('.le-bars')
+        const options = strips.querySelector('.le-options')
+        if (!options) return
+        const hidden = options.getBoundingClientRect().bottom + 6 - strips.getBoundingClientRect().bottom
+        if (hidden > 0) strips.scrollBy(0, hidden)
     }
 
     const used = id => BAR_NAMES.some(bar => layout[bar].some(i => i.id === id))
@@ -344,7 +356,8 @@ export async function mountLayoutEditor(root, {
 
     function add(bar, id, at = Infinity) {
         if (!elements.get(id)?.repeatable && used(id)) return
-        layout[bar].splice(Math.min(at, layout[bar].length), 0, { id })
+        selected = { id }
+        layout[bar].splice(Math.min(at, layout[bar].length), 0, selected)
         changed()
     }
 
@@ -392,6 +405,11 @@ export async function mountLayoutEditor(root, {
         }
         event.preventDefault()
         drag.ghost.style.transform = `translate(${event.clientX - drag.offsetX}px, ${event.clientY - drag.offsetY}px)`
+        // shortcut: scrolls only while the pointer moves, use a timer if holding still should scroll too
+        const strips = root.querySelector('.le-bars')
+        const { top, bottom } = strips.getBoundingClientRect()
+        if (event.clientY > bottom - 30) strips.scrollBy(0, 8)
+        else if (event.clientY < top + 30) strips.scrollBy(0, -8)
         const target = document.elementFromPoint(event.clientX, event.clientY)
         const strip = target?.closest('.le-strip')
         const paletteEl = target?.closest('.le-palette-wrap')
@@ -424,13 +442,23 @@ export async function mountLayoutEditor(root, {
         const finished = drag
         cancelDrag()
         if (!finished?.active || !finished.target) {
-            if (finished?.active) render()
+            if (finished && !finished.active) select(finished.source)
+            else if (finished) render()
             return
         }
         const { source, target } = finished
         if (target.palette) remove(source.bar, source.index)
         else if (source.palette) add(target.bar, source.palette, target.index)
         else transfer(source, target.bar, target.index)
+    }
+
+    /** A tap on a chip's name. */
+    function select({ bar, index }) {
+        if (!bar) return
+        const item = layout[bar][index]
+        selected = item === selected ? null : item
+        root.querySelectorAll('.le-chip.is-selected').forEach(el => el.classList.remove('is-selected'))
+        if (selected) root.querySelector(`.le-strip[data-bar="${bar}"] > [data-index="${index}"]`)?.classList.add('is-selected')
     }
 
     function cancelDrag() {

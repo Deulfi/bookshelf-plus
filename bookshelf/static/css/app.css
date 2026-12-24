@@ -904,6 +904,8 @@ code:not(.copy-value) { padding: 1px 6px; border-radius: 6px; background: var(--
 /* ---------- Web reader bar editor (settings) ---------- */
 
 .layout-editor { display: grid; gap: 18px; margin-bottom: 16px; }
+/* only boxes of their own in the reader on a phone in landscape (reader.css) */
+.le-bars, .le-side { display: contents; }
 .layout-editor h3 { font-size: 14px; margin-bottom: 8px; }
 .le-bar-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
 .le-strip, .le-palette {
