@@ -90,6 +90,39 @@ def test_scan_is_per_user(admin_client: TestClient) -> None:
         assert db.query(Book).filter(Book.user_id != bob.id).count() == 0
 
 
+def test_the_scan_button_is_answered_for_the_users_own_folder(admin_client: TestClient) -> None:
+    """Only one scan runs at a time: while the page waits, it can be another user's."""
+    _wait_for_scanner(admin_client)
+    admin_client.post("/admin/users", data={"username": "bob", "password": "bobpass1"})
+    admin, bob = _user(admin_client, "admin"), _user(admin_client, "bob")
+    folder = admin_client.app.state.storage.library_root(admin.id)
+    _drop(folder, "A/Mine.epub", make_epub(title="Mine", series=None))
+    scanner = admin_client.app.state.scanner
+
+    def status() -> dict:
+        return admin_client.get("/api/library/scan").json()
+
+    before = status()
+    with scanner.lock:
+        asked = admin_client.post("/api/library/scan").json()
+    assert asked == {**before, "running": True, "started": False}
+    scanner.run_scan(bob.id)
+    assert status() == before  # so the page asks again
+
+    asked = admin_client.post("/api/library/scan").json()
+    assert asked == {**before, "running": True, "started": True}
+    deadline = time.time() + 10
+    while status()["finished"] == before["finished"] and time.time() < deadline:
+        time.sleep(0.02)
+    _wait_for_scanner(admin_client)
+    mine = status()
+    assert mine["imported"] == 1 and mine["finished"] != before["finished"]
+    scanner.run_scan(bob.id)
+    assert status() == mine
+    scanner.run_scan()  # of all folders
+    assert status()["finished"] != mine["finished"]
+
+
 def test_same_file_in_two_users_folders_is_imported_for_both(admin_client: TestClient) -> None:
     _wait_for_scanner(admin_client)
     admin_client.post("/admin/users", data={"username": "bob", "password": "bobpass1"})
@@ -205,3 +238,40 @@ def test_a_file_that_cannot_be_deleted_does_not_stop_deleting_the_user(
     assert len(calls) == 2
     assert not (storage.books_dir / str(bob)).exists()
     assert not storage.user_files_dir(bob).exists()
+
+
+@pytest.mark.parametrize("delete", ["book", "user"])
+def test_deleting_an_own_book_keeps_the_shared_file_at_its_path(
+    admin_client: TestClient, tmp_path: Path, delete: str
+) -> None:
+    """Bob uploaded his "Dune" before the shared folder was set up. That folder has another file
+    at the same path: it is the admin's book, not a new version of Bob's."""
+    _wait_for_scanner(admin_client)
+    admin_client.post("/admin/users", data={"username": "bob", "password": "bobpass1"})
+    bob = _user(admin_client, "bob")
+    own, other = (
+        make_epub(title="Dune", author="Frank Herbert", series=None, with_cover=cover)
+        for cover in (True, False)
+    )
+    admin_client.post("/logout")
+    admin_client.post("/login", data={"username": "bob", "password": "bobpass1"})
+    book_id = upload(admin_client, "dune.epub", own).json()["id"]
+    storage = admin_client.app.state.storage
+    storage.ingest_dir = tmp_path / "shared"
+    shared = _drop(storage.ingest_dir, "Frank Herbert/Dune/dune.epub", other)
+
+    assert admin_client.app.state.scanner.run_scan().imported == 1
+    assert admin_client.get(f"/books/{book_id}/file").content == own
+    if delete == "book":
+        admin_client.post(f"/books/{book_id}/delete")
+    admin_client.post("/logout")
+    admin_client.post("/login", data={"username": ADMIN[0], "password": ADMIN[1]})
+    if delete == "user":
+        admin_client.post(f"/admin/users/{bob.id}/delete")
+
+    assert not list((storage.books_dir / str(bob.id)).rglob("*.epub"))
+    assert shared.read_bytes() == other
+    with admin_client.app.state.sessionmaker() as db:
+        book = db.scalars(select(Book)).one()
+        assert book.user_id == _user(admin_client, "admin").id
+        assert storage.find_book_file(book) == shared

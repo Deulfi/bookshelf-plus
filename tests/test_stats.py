@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, date, datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -10,7 +11,7 @@ from zoneinfo import ZoneInfo
 from fastapi.testclient import TestClient
 from sqlalchemy import func, select
 
-from bookshelf.models import Book, User, WebReadingTime
+from bookshelf.models import Book, ReadingSession, User, WebReadingTime
 from bookshelf.security import md5_hex
 from bookshelf.services import koreader_stats
 from bookshelf.services.reading_log import MAX_SECONDS, SESSION_GAP, add_time
@@ -203,6 +204,20 @@ def test_web_time_is_recorded_per_hour_and_clamped(admin_client: TestClient) -> 
     assert len(rows) == 1
     assert rows[0].seconds == 30 + 45 + MAX_SECONDS
     assert rows[0].last_read > 0
+
+
+def test_reports_at_the_same_moment_all_count(admin_client: TestClient) -> None:
+    user_id = _admin_id(admin_client)
+
+    def report(device_id: str) -> None:
+        with admin_client.app.state.sessionmaker() as db:
+            add_time(db, user_id, "d" * 32, 30, ts(2026, 7, 1), device_id=device_id)
+
+    with ThreadPoolExecutor(4) as pool:
+        list(pool.map(report, ["phone", "tablet"] * 20))
+    with admin_client.app.state.sessionmaker() as db:
+        assert db.scalar(select(func.sum(WebReadingTime.seconds))) == 40 * 30
+        assert db.scalar(select(func.sum(ReadingSession.seconds))) == 40 * 30
 
 
 def test_web_time_only(admin_client: TestClient) -> None:

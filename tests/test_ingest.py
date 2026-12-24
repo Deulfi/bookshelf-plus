@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import errno
+import io
 import os
 import sys
 import time
@@ -14,7 +15,7 @@ from sqlalchemy.orm import Session
 from bookshelf.config import Settings
 from bookshelf.db import init_database
 from bookshelf.models import Book, User
-from bookshelf.services import covers
+from bookshelf.services import covers, renaming
 from bookshelf.services import library as library_service
 from bookshelf.services.naming import DEFAULT_PATTERN, BookFields, render
 from bookshelf.storage import Storage
@@ -191,6 +192,16 @@ def test_renamed_file_is_relinked_instead_of_left_broken(env):
     assert storage.find_book_file(book) is not None
 
 
+def test_a_moved_file_is_followed_when_another_user_has_the_same_book(env):
+    db, storage, admin, ingest = env
+    _upload(env, admin, _dune(1))
+    bobs = _upload(env, _bob(db), _dune(1))
+    moved = storage.find_book_file(bobs).rename(ingest / "Moved.epub")
+    os.utime(moved, (time.time() - 60,) * 2)
+    assert library_service.sync_library(db, storage, admin) == 0
+    assert storage.find_book_file(bobs) == moved
+
+
 def test_metadata_move_never_overwrites_another_book(env):
     db, storage, user, ingest = env
     a = _drop(ingest, "X/Same/Same.epub", make_epub(title="Same", author="X", series=None))
@@ -230,12 +241,23 @@ def test_path_segments_cannot_escape_the_library():
     assert not relative.startswith("/")
 
 
-def test_sync_skips_files_that_are_still_being_written(env):
+@pytest.mark.parametrize("age", [0, -60], ids=["now", "file server a minute ahead"])
+def test_sync_skips_files_that_are_still_being_written(env, age):
     db, storage, user, ingest = env
-    _drop(ingest, "A/Fresh.epub", make_epub(title="Fresh", series=None), age=0)
+    _drop(ingest, "A/Fresh.epub", make_epub(title="Fresh", series=None), age=age)
     assert library_service.sync_library(db, storage, user) == 0
     os.utime(ingest / "A/Fresh.epub", (time.time() - 60,) * 2)
     assert library_service.sync_library(db, storage, user) == 1
+
+
+def test_files_dated_in_the_future_are_imported_and_updated(env):
+    """From a USB stick or a file server in another time zone."""
+    db, storage, user, ingest = env
+    _drop(ingest, "A/Later.epub", make_epub(title="Later", series=None), age=-7200)
+    assert library_service.sync_library(db, storage, user) == 1
+    path = _drop(ingest, "A/Later.epub", make_epub(title="Later"), age=-7200)
+    library_service.sync_library(db, storage, user)
+    assert db.get(Book, 1).file_size == path.stat().st_size
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="needs names that are not valid UTF-8")
@@ -246,3 +268,117 @@ def test_a_name_that_is_not_utf8_does_not_stop_the_scan(env):
     messages: list[str] = []
     assert library_service.sync_library(db, storage, user, log=messages.append) == 1
     assert any("not valid UTF-8" in m and m.encode() for m in messages)
+
+
+# --- Books in the user's own folder, from before the shared folder was set up --------------------
+
+DUNE = "Frank Herbert/Dune/dune.epub"
+
+
+def _dune(version: int) -> bytes:
+    """Files of different sizes that all belong at ``DUNE``."""
+    return make_epub(title="Dune", author="Frank Herbert" + " " * version, series=None)
+
+
+def _upload(env, user: User, data: bytes, *, own_folder: bool = False) -> Book:
+    db, storage, _admin, ingest = env
+    storage.ingest_dir = None if own_folder else ingest
+    try:
+        source = io.BytesIO(data)
+        return library_service.import_book(
+            db, storage, user, "dune.epub", source, max_bytes=len(data)
+        )
+    finally:
+        storage.ingest_dir = ingest
+
+
+def _bob(db: Session) -> User:
+    bob = User(username="bob", password_hash="x")
+    db.add(bob)
+    db.commit()
+    return bob
+
+
+def test_a_shared_file_at_the_path_of_an_own_book_is_skipped_with_a_message(env):
+    db, storage, admin, ingest = env
+    mine = _upload(env, admin, _dune(1), own_folder=True)
+    own = storage.find_book_file(mine)
+    shared = _drop(ingest, DUNE, _dune(2))
+    messages: list[str] = []
+    assert library_service.sync_library(db, storage, admin, log=messages.append) == 0
+    assert messages == [f"skipped {DUNE}: books/{admin.id} has another file at this path"]
+    assert storage.find_book_file(mine) == own and own.read_bytes() == _dune(1)
+
+    library_service.delete_book(db, storage, mine)
+    assert not own.exists() and shared.is_file()
+    assert library_service.sync_library(db, storage, admin) == 1
+
+
+def test_a_copy_of_an_own_book_in_the_shared_folder_is_not_worth_a_message(env):
+    db, storage, admin, ingest = env
+    _upload(env, admin, _dune(1), own_folder=True)
+    _drop(ingest, DUNE, _dune(1))
+    messages: list[str] = []
+    assert library_service.sync_library(db, storage, admin, log=messages.append) == 0
+    assert messages == []
+
+
+def test_a_scan_gives_back_a_book_that_earlier_versions_switched_to_the_shared_file(env):
+    db, storage, admin, ingest = env
+    bobs = _upload(env, _bob(db), _dune(1), own_folder=True)
+    own, document = storage.find_book_file(bobs), bobs.partial_md5
+    shared = _drop(ingest, DUNE, _dune(2))
+    os.utime(own, (time.time() - 60,) * 2)
+    library_service.refresh_from_disk(db, storage, bobs, shared)
+    assert bobs.partial_md5 != document
+
+    assert library_service.sync_library(db, storage, admin) == 1  # now it is the admin's
+    db.refresh(bobs)
+    assert bobs.partial_md5 == document and storage.find_book_file(bobs) == own
+
+
+def test_a_library_copied_to_the_shared_folder_still_gets_new_versions(env):
+    """The old copy in the user's own folder doesn't count once the book was updated."""
+    db, storage, admin, ingest = env
+    book = _upload(env, admin, _dune(1), own_folder=True)
+    shared = _drop(ingest, DUNE, _dune(2))
+    library_service.refresh_from_disk(db, storage, book, shared)  # by an earlier version
+    assert storage.find_book_file(book) == shared
+    _drop(ingest, DUNE, _dune(3))
+    assert library_service.sync_library(db, storage, admin) == 0
+    db.refresh(book)
+    assert book.file_size == len(_dune(3)) and storage.find_book_file(book) == shared
+
+
+def test_two_books_at_the_same_path_keep_their_own_files(env):
+    """Earlier versions stored an upload in the shared folder at the path of an own book."""
+    db, storage, admin, ingest = env
+    old = _upload(env, admin, _dune(1), own_folder=True)
+    shared = _drop(ingest, DUNE, _dune(2))
+    new = library_service.import_from_disk(db, storage, admin, shared)
+    assert old.file_path == new.file_path
+    messages: list[str] = []
+    assert library_service.sync_library(db, storage, admin, log=messages.append) == 0
+    assert messages == []
+    library_service.delete_book(db, storage, old)
+    assert storage.find_book_file(new) == shared
+
+
+def test_a_new_path_is_free_in_both_folders(env):
+    db, storage, admin, ingest = env
+    own = _upload(env, admin, _dune(1), own_folder=True)
+    uploaded = _upload(env, admin, _dune(2))
+    scanned = library_service.import_from_disk(
+        db, storage, admin, _drop(ingest, "Unsorted/dune.epub", make_epub(title="?", author="?"))
+    )
+    library_service.update_metadata(
+        db, storage, scanned, title="Dune", author="Frank Herbert", series=None
+    )
+    assert [b.file_path for b in (own, uploaded, scanned)] == [
+        DUNE,
+        "Frank Herbert/Dune/dune (2).epub",
+        "Frank Herbert/Dune/dune (3).epub",
+    ]
+    assert storage.find_book_file(uploaded).read_bytes() == _dune(2)
+    # "Match existing books" has nothing to do.
+    assert renaming.pending_ids(db, storage, admin.id, scanned.id) == []

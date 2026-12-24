@@ -9,7 +9,7 @@ import sys
 
 from .config import Settings, env_value
 from .db import init_database
-from .services import users
+from .services import sessions, users
 
 
 def _password(args: argparse.Namespace) -> str:
@@ -93,6 +93,7 @@ def main(argv: list[str] | None = None) -> None:
                 if user is None:
                     sys.exit(f"No such user: {args.username}")
                 users.set_password(db, user, _password(args))
+                sessions.end_other_sessions(db, user)
                 print(f"Password for '{user.username}' updated.")
         except users.UserError as exc:
             sys.exit(str(exc))

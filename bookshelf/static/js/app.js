@@ -74,12 +74,14 @@
     button.classList.add("is-busy");
     button.disabled = true;
     try {
-      let status = await (await fetch(SCAN_URL, { method: "POST" })).json();
+      const ask = async (method) => (await fetch(SCAN_URL, { method })).json();
+      let status = await ask("POST");
       if (status.error && status.started === undefined) throw new Error(status.error);
-      while (status.running || status.started === false) {
+      // Another user's scan can be running: it doesn't look into this user's folder.
+      const before = status.finished;
+      while (status.finished === before) {
         await new Promise((resolve) => setTimeout(resolve, 1000));
-        status = await (await fetch(SCAN_URL)).json();
-        if (!status.running) break;
+        status = await ask(status.running ? "GET" : "POST");
       }
       if (status.error) throw new Error(status.error);
       const changes = [];

@@ -1,15 +1,20 @@
 import base64
 import hashlib
+import io
 import time
 import zipfile
 from pathlib import Path
 
 import pytest
+from PIL import Image
 from pypdf import PdfWriter
 
+from bookshelf.services.covers import save_cover
 from bookshelf.services.hashing import filename_md5, partial_md5
 from bookshelf.services.metadata import extract_metadata
 from bookshelf.services.metadata.base import BookMetadata, from_filename, html_to_text
+
+from .conftest import make_epub
 
 
 def test_partial_md5_samples_koreader_offsets(tmp_path: Path) -> None:
@@ -117,3 +122,41 @@ def test_comic_metadata(tmp_path: Path) -> None:
         publisher="Image",
         cover=b"page 2.jpg",
     )
+
+
+def test_a_damaged_cover_does_not_cost_the_title_and_author(tmp_path: Path) -> None:
+    """One wrong byte in the picture: its checksum doesn't match, and zipfile refuses it."""
+    epub = tmp_path / "scan 0001.epub"
+    epub.write_bytes(make_epub(title="Emma", author="Jane Austen").replace(b"IDAT", b"IDAX"))
+    metadata = extract_metadata(epub, "epub", epub.name)
+    assert (metadata.title, metadata.author, metadata.cover) == ("Emma", "Jane Austen", None)
+
+    comic = tmp_path / "scan 0002.cbz"
+    with zipfile.ZipFile(comic, "w") as archive:
+        archive.writestr("1.jpg", "first page")
+        archive.writestr("ComicInfo.xml", "<ComicInfo><Title>Saga</Title></ComicInfo>")
+    comic.write_bytes(comic.read_bytes().replace(b"first page", b"worst page"))
+    metadata = extract_metadata(comic, "cbz", comic.name)
+    assert (metadata.title, metadata.cover) == ("Saga", None)
+
+
+@pytest.mark.parametrize(
+    ("kind", "exif", "size"),
+    [
+        # Phones store a photo as the sensor saw it, with a note how to turn it (6: clockwise).
+        (
+            "JPEG",
+            b"Exif\0\0II*\0\x08\0\0\0\x01\0\x12\x01\x03\0\x01\0\0\0\x06\0\0\0\0\0\0\0",
+            (600, 800),
+        ),
+        ("WEBP", b"Exif\0\0II*\0", (600, 450)),  # an unreadable note is no reason to refuse it
+    ],
+)
+def test_a_photo_as_cover_is_turned_upright(
+    tmp_path: Path, kind: str, exif: bytes, size: tuple[int, int]
+) -> None:
+    photo = io.BytesIO()
+    Image.new("RGB", (4000, 3000), "red").save(photo, kind, exif=exif)
+    assert save_cover(photo.getvalue(), tmp_path / "1.jpg")
+    with Image.open(tmp_path / "1.jpg") as cover:
+        assert cover.size == size

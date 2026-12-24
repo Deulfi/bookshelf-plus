@@ -318,11 +318,11 @@ def test_store_book_never_overwrites(tmp_path: Path) -> None:
     storage = Storage(tmp_path)
     source = tmp_path / "src"
     source.write_bytes(b"one")
-    first = storage.store_book(source, tmp_path / "lib", "A/B.epub")
+    first = storage.store_book(source, 1, "A/B.epub")
     source.write_bytes(b"two")
-    second = storage.store_book(source, tmp_path / "lib", "A/B.epub")
+    second = storage.store_book(source, 1, "A/B.epub")
     assert first != second
-    assert (tmp_path / "lib" / first).read_bytes() == b"one"
+    assert (storage.library_root(1) / first).read_bytes() == b"one"
 
 
 @pytest.mark.parametrize("path", ["../x.epub", "/abs.epub", "http://evil/x", "a//b.epub"])

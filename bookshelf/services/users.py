@@ -142,7 +142,7 @@ def delete_user(db: Session, storage: Storage, user: User) -> None:
     # Just the columns that locate each file: a library can hold tens of thousands of books,
     # and the rows themselves go with the user through ON DELETE CASCADE.
     rows = db.execute(
-        select(Book.id, Book.user_id, Book.file_path).where(Book.user_id == user.id)
+        select(Book.id, Book.user_id, Book.file_path, Book.file_size).where(Book.user_id == user.id)
     ).all()
     user_id, username = user.id, user.username
     # The rows go first: if this fails, no file has been deleted. (The reverse would leave

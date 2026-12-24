@@ -49,7 +49,9 @@ us (no `submodules: true` in CI, no special Docker checkout, plain `git clone`).
 3. Check the foliate APIs `../reader/engine.js` uses. They are not a stable API:
    `view.open/init/goTo/goToFraction/next/prev/getCFI/resolveCFI/getTOCItemOf`,
    `view.search` (async generator of `{ progress }`, `{ subitems }` / `{ cfi, excerpt }` and
-   `'done'`), `view.clearSearch`, `view.book`, `book.sections[i].createDocument/size/linear`,
+   `'done'`), `view.clearSearch`, `view.deleteAnnotation` (which `clearSearch` calls for each match;
+   we replace it with a faster one), `renderer.getContents` (its `doc` and `overlayer.remove`),
+   `view.book`, `book.sections[i].createDocument/size/linear`,
    `book.resolveHref` (its `anchor(doc)`), `renderer.goTo({ index, anchor })`,
    `renderer.start/end/size/viewSize/scrolled`, `renderer.containerPosition` (get/set, used to
    lower a search match on screen), `renderer.nextSection/prevSection/setStyles`, the

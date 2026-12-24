@@ -88,7 +88,7 @@ def load_patterns(storage: Storage) -> list[dict[str, Any]]:
             if not path.is_file() or path.name.startswith(".") or not path.stem:
                 continue
             try:
-                patterns[path.stem] = parse(path.read_text(encoding="utf-8"))
+                patterns[path.stem] = parse(path.read_text(encoding="utf-8-sig"))
             except (OSError, ValueError) as error:
                 logger.warning("Ignoring tap pattern %s: %s", path, error)
     return [{"id": name, "rows": rows} for name, rows in patterns.items()]

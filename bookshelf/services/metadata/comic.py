@@ -7,7 +7,7 @@ import zipfile
 from pathlib import Path, PurePosixPath
 from xml.etree import ElementTree as ET
 
-from .base import MAX_COVER_BYTES, BookMetadata, parse_float, read_member, register
+from .base import BookMetadata, parse_float, read_cover, read_member, register
 
 _IMAGE_SUFFIXES = (".jpg", ".jpeg", ".png", ".webp", ".gif")
 
@@ -28,11 +28,7 @@ def extract_cbz(path: Path) -> BookMetadata:
             ),
             key=lambda info: _natural_key(info.filename),
         )
-        cover = None
-        if pages and pages[0].file_size <= MAX_COVER_BYTES:
-            cover = archive.read(pages[0])
-
-        metadata = BookMetadata(cover=cover)
+        metadata = BookMetadata(cover=read_cover(archive, pages[0]) if pages else None)
         if "ComicInfo.xml" in archive.namelist():
             info = ET.fromstring(read_member(archive, "ComicInfo.xml"))
 

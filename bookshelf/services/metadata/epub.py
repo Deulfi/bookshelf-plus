@@ -9,10 +9,10 @@ from urllib.parse import unquote
 from xml.etree import ElementTree as ET
 
 from .base import (
-    MAX_COVER_BYTES,
     BookMetadata,
     html_to_text,
     parse_float,
+    read_cover,
     read_member,
     register,
 )
@@ -141,4 +141,4 @@ def _cover(archive: zipfile.ZipFile, package: ET.Element, base_dir: str) -> byte
         info = archive.getinfo(name)
     except KeyError:
         return None
-    return archive.read(info) if info.file_size <= MAX_COVER_BYTES else None
+    return read_cover(archive, info)

@@ -161,6 +161,63 @@ def make_chapter_epub(
     return _epub(opf, contents)
 
 
+def make_epub3(chapters: int = 2, nav: str | None = "", ncx: bool = False) -> bytes:
+    """An EPUB 3: roles refine the creators, the series is a collection, and the cover and the
+    table of contents (a nav document) are marked by properties. ``nav`` is added to the text of
+    that document, None leaves its file out; ``ncx`` adds the EPUB 2 table of contents."""
+    numbers = range(1, chapters + 1)
+    items = "".join(
+        f'<item id="ch{i}" href="ch{i}.xhtml" media-type="application/xhtml+xml"/>' for i in numbers
+    )
+    if ncx:
+        items += '<item id="toc" href="toc.ncx" media-type="application/x-dtbncx+xml"/>'
+    spine = "".join(f'<itemref idref="ch{i}"/>' for i in numbers)
+    opf = f"""<?xml version="1.0" encoding="utf-8"?>
+<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id">
+  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+    <dc:identifier id="id">urn:test:epub3</dc:identifier>
+    <dc:title>A Modern Book</dc:title>
+    <dc:creator id="artist">Some Illustrator</dc:creator>
+    <meta refines="#artist" property="role" scheme="marc:relators">ill</meta>
+    <dc:creator id="author">Grace Hopper</dc:creator>
+    <meta refines="#author" property="role" scheme="marc:relators">aut</meta>
+    <dc:language>en</dc:language>
+    <meta property="belongs-to-collection" id="series">Compilers</meta>
+    <meta refines="#series" property="group-position">3</meta>
+  </metadata>
+  <manifest>
+    <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
+    <item id="front" href="front.png" media-type="image/png" properties="cover-image"/>
+    {items}
+  </manifest>
+  <spine>{spine}</spine>
+</package>"""
+    image = io.BytesIO()
+    Image.new("RGB", (300, 450), (40, 40, 180)).save(image, "PNG")
+    contents: dict[str, str | bytes] = {"OEBPS/front.png": image.getvalue()}
+    for i in numbers:
+        contents[f"OEBPS/ch{i}.xhtml"] = (
+            f'<html xmlns="http://www.w3.org/1999/xhtml"><body><p>Chapter {i}</p></body></html>'
+        )
+    if nav is not None:
+        links = "".join(f'<li><a href="ch{i}.xhtml">Chapter {i}</a></li>' for i in numbers)
+        contents["OEBPS/nav.xhtml"] = f"""<?xml version="1.0" encoding="utf-8"?>
+<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><body>
+<nav epub:type="landmarks"><ol><li><a href="ch1.xhtml">Start of the text</a></li></ol></nav>
+<nav epub:type="toc"><h1>Contents{nav}</h1><ol>{links}</ol></nav></body></html>"""
+    if ncx:
+        nav_points = "".join(
+            f'<navPoint id="n{i}"><navLabel><text>Chapter {i}</text></navLabel>'
+            f'<content src="ch{i}.xhtml"/></navPoint>'
+            for i in numbers
+        )
+        contents["OEBPS/toc.ncx"] = (
+            '<ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1">'
+            f"<navMap>{nav_points}</navMap></ncx>"
+        )
+    return _epub(opf, contents)
+
+
 def _anchored_epub(title: str, chapters: int, lines: int, per_file: int) -> bytes:
     files = [
         list(range(i, min(i + per_file, chapters + 1))) for i in range(1, chapters + 1, per_file)

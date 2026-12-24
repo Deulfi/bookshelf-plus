@@ -7,7 +7,7 @@ from typing import Annotated
 from fastapi import APIRouter, Form, HTTPException, Request
 from fastapi.responses import RedirectResponse, Response
 
-from ..deps import DB, AdminUser, AppStorage
+from ..deps import DB, SESSION_COOKIE, AdminUser, AppStorage
 from ..models import User
 from ..services import sessions, users
 from ..templating import render
@@ -70,8 +70,7 @@ def reset_password(
         users.set_password(db, target, password)
     except users.UserError as exc:
         return _render_users(request, db, admin, status_code=422, error=str(exc))
-    if target.id != admin.id:
-        sessions.end_other_sessions(db, target)
+    sessions.end_other_sessions(db, target, keep_token=request.cookies.get(SESSION_COOKIE))
     return _render_users(request, db, admin, notice=f"Password for “{target.username}” reset.")
 
 

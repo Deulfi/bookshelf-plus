@@ -49,6 +49,7 @@ class LibraryScanner:
         self._state_lock = threading.Lock()
         self._started_at = 0.0
         self.last_result: ScanResult | None = None
+        self._results: dict[int | None, ScanResult] = {}  # per user, None: all folders
         storage.extra_ignore = tuple(p.casefold() for p in self.ignore_patterns)
         storage.naming_pattern = self.naming_pattern
 
@@ -150,9 +151,15 @@ class LibraryScanner:
             result.removed = sum(m.startswith("removed ") for m in messages)
             result.finished_at = utcnow()
             self.last_result = result
+            self._results[None if self.shared else user_id] = result
             return result
         finally:
             self.lock.release()
+
+    def result_for(self, user_id: int) -> ScanResult | None:
+        """The last scan that looked into this user's folder."""
+        results = [self._results[key] for key in (None, user_id) if key in self._results]
+        return max(results, key=lambda result: result.finished_at, default=None)
 
     def _users(self, db, user_id: int | None) -> list[User]:
         if self.shared:

@@ -3,6 +3,7 @@ or later with the time it happened (``static/js/reader/unsynced.js``)."""
 
 from __future__ import annotations
 
+import threading
 import time
 from dataclasses import dataclass
 
@@ -11,6 +12,10 @@ from sqlalchemy.orm import Session
 from ..models import ReadingProgress, User
 from ..storage import Storage
 from . import chapters, library, progress, reading_log
+
+# Every open reader page sends the same late reading when the server is back. Only one at a time
+# may look whether it is counted already and add it.
+_late_lock = threading.Lock()
 
 
 def add_reading(
@@ -102,20 +107,21 @@ def add_late_reading(db: Session, storage: Storage, user: User, item: LateReadin
     start_fraction = min(max(start_fraction, 0.0), 1.0)
     ended = min(item.ended, int(time.time()))  # a device's clock may run ahead
 
-    if not reading_log.covers(db, user.id, book.partial_md5, item.device_id, ended):
-        reading_log.add_time(
-            db,
-            user.id,
-            book.partial_md5,
-            item.seconds,
-            ended,
-            fraction=fraction,
-            previous_fraction=start_fraction,
-            previous_position=item.start_progress,
-            device=item.device,
-            device_id=item.device_id,
-            position=item.progress,
-        )
+    with _late_lock:
+        if not reading_log.covers(db, user.id, book.partial_md5, item.device_id, ended):
+            reading_log.add_time(
+                db,
+                user.id,
+                book.partial_md5,
+                item.seconds,
+                ended,
+                fraction=fraction,
+                previous_fraction=start_fraction,
+                previous_position=item.start_progress,
+                device=item.device,
+                device_id=item.device_id,
+                position=item.progress,
+            )
     if not item.time_only and (entry.progress is None or entry.progress.timestamp <= ended):
         progress.save_book_progress(
             db,

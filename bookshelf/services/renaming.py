@@ -64,8 +64,7 @@ def _in_place(storage: Storage, book: Book, wanted: str) -> bool:
         return False
     if not re.fullmatch(re.escape(target.stem) + r" \(\d+\)", current.stem):
         return False
-    path = storage.find_book_file(book)
-    return path is not None and path.with_name(target.name).exists()
+    return storage.find_book_file(book) is not None and storage.is_taken(book.user_id, wanted)
 
 
 def _pending(
@@ -86,6 +85,7 @@ def _pending(
             Book.format,
             Book.original_filename,
             Book.file_path,
+            Book.file_size,
         )
         .where(Book.user_id == user_id, Book.id <= newest)
         .order_by(Book.file_path, Book.id)

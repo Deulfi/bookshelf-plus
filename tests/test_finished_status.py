@@ -11,9 +11,9 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 
 from bookshelf.models import Book, ReadingProgress, User
-from bookshelf.services import library
+from bookshelf.services import chapters, library
 
-from .conftest import make_chapter_epub, upload
+from .conftest import make_chapter_epub, make_epub3, upload
 
 
 @pytest.mark.parametrize(
@@ -100,6 +100,33 @@ def test_a_damaged_epub_does_not_stop_the_scan(
         library.sync_library(db, state.storage, user)
         lengths = dict(db.execute(select(Book.original_filename, Book.spine_length)).all())
     assert lengths == {"a.epub": 0, "b.epub": 3}
+
+
+@pytest.mark.parametrize("ncx", [True, False])
+@pytest.mark.parametrize("nav", [None, "&nbsp;", " & "], ids=["missing", "entity", "ampersand"])
+def test_a_bad_contents_file_does_not_hide_the_rest_of_the_book(
+    admin_client: TestClient, nav: str | None, ncx: bool
+) -> None:
+    """The file is named in the book but missing, or has something in it that XML doesn't know."""
+    data = make_epub3(chapters=60, nav=nav, ncx=ncx)
+    book_id = upload(admin_client, "a.epub", data).json()["id"]
+    with admin_client.app.state.sessionmaker() as db:
+        book = db.get(Book, book_id)
+        db.add(
+            ReadingProgress(
+                user_id=book.user_id,
+                document=book.partial_md5,
+                progress="/body/DocFragment[59]/body",
+                percentage=0.985,
+                timestamp=1,
+            )
+        )
+        db.commit()
+        assert library.get_entry(db, db.get(User, book.user_id), book_id).status == "reading"
+        outline = chapters.outline_of(admin_client.app.state.storage, book)
+        assert outline.spine_length == 60
+        if ncx or nav == "&nbsp;":
+            assert outline.chapter_titles == [f"Chapter {i}" for i in range(1, 61)]
 
 
 def test_library_filter_keeps_a_long_mid_book_out_of_finished(admin_client: TestClient) -> None:

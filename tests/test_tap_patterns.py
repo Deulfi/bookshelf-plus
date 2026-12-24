@@ -44,6 +44,15 @@ def test_files_add_and_replace_patterns(settings: Settings) -> None:
     assert "broken" not in patterns and ".hidden" not in patterns
 
 
+def test_an_invisible_mark_at_the_start_of_a_file_is_not_a_column(settings: Settings) -> None:
+    """Some editors begin UTF-8 files with one (a byte order mark)."""
+    taps = settings.data_dir / "reader" / "taps"
+    taps.mkdir(parents=True)
+    (taps / "Mine.txt").write_text("LLRR\nLLRR\n", encoding="utf-8-sig")
+    patterns = {p["id"]: p["rows"] for p in tap_patterns.load_patterns(Storage(settings.data_dir))}
+    assert patterns["Mine"] == ["LLRR", "LLRR"]
+
+
 def test_reader_page_lists_patterns(admin_client: TestClient) -> None:
     book_id = upload(admin_client, "c.epub", make_chapter_epub()).json()["id"]
     page = admin_client.get(f"/read/{book_id}").text

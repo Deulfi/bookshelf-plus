@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+import asyncio
 import subprocess
 import sys
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
+from starlette.requests import Request
 
 from bookshelf import bodylimit
 from bookshelf.config import Settings
@@ -16,6 +19,8 @@ from bookshelf.main import create_app
 from bookshelf.models import Book
 from bookshelf.services import chapters, koreader_stats, reading_stats
 from bookshelf.services.metadata.base import MAX_COVER_BYTES
+
+from .conftest import ADMIN
 
 
 def test_rarely_used_libraries_are_not_loaded_at_startup() -> None:
@@ -69,6 +74,10 @@ def test_oversized_bodies_are_refused(tmp_path: Path, auth: str, chunked: bool) 
 
     settings = Settings(data_dir=tmp_path / "data", max_upload_mb=1, auth=auth)
     with TestClient(create_app(settings)) as client:
+        if auth == "password":
+            username, password = ADMIN
+            form = {"username": username, "password": password, "password_confirm": password}
+            client.post("/setup", data=form)
         json = {"Content-Type": "application/json"}
         too_big = bodylimit.MAX_BODY_BYTES + 1
         assert client.put("/syncs/progress", content=body(too_big), headers=json).status_code == 413
@@ -80,6 +89,44 @@ def test_oversized_bodies_are_refused(tmp_path: Path, auth: str, chunked: bool) 
         response = client.post("/api/books", content=body(too_big), headers=form)
         assert response.status_code == 413
         assert "larger" in response.json()["detail"]
+
+
+@pytest.mark.parametrize(("path", "refused"), [("/api/books", 401), ("/books/1", 303)])
+def test_a_large_upload_is_only_read_from_signed_in_users(
+    admin_client: TestClient, monkeypatch: pytest.MonkeyPatch, path: str, refused: int
+) -> None:
+    """The form is read before the login check, and its text fields stay in memory."""
+    read = 0
+    read_body = Request.stream
+
+    async def counted(self: Request):
+        nonlocal read
+        async for chunk in read_body(self):
+            read += len(chunk)
+            yield chunk
+
+    monkeypatch.setattr(Request, "stream", counted)
+
+    async def fields():
+        for _ in range(10):
+            yield (
+                b'--b\r\nContent-Disposition: form-data; name="a"\r\n\r\n' + b"a" * 10**6 + b"\r\n"
+            )
+        yield b"--b--\r\n"
+
+    async def post(cookies: dict[str, str]) -> int:
+        transport = httpx.ASGITransport(app=admin_client.app)
+        async with httpx.AsyncClient(
+            transport=transport, base_url="http://testserver", cookies=cookies
+        ) as client:
+            headers = {"Content-Type": "multipart/form-data; boundary=b"}
+            return (await client.post(path, content=fields(), headers=headers)).status_code
+
+    assert asyncio.run(post({})) == refused
+    assert 0 < read <= bodylimit.MAX_BODY_BYTES
+    read = 0
+    assert asyncio.run(post(dict(admin_client.cookies))) != refused
+    assert read > 10**7
 
 
 def test_no_public_api_schema(client: TestClient) -> None:

@@ -1,15 +1,17 @@
 import errno
+import io
 import os
 import shutil
 from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
+from PIL import Image
 
 from bookshelf.services.metadata.base import parse_float
 from bookshelf.storage import Storage
 
-from .conftest import make_epub, upload
+from .conftest import make_epub, make_epub3, upload
 
 
 def test_upload_epub_extracts_metadata(admin_client: TestClient) -> None:
@@ -33,6 +35,40 @@ def test_upload_epub_extracts_metadata(admin_client: TestClient) -> None:
     download = admin_client.get(f"/books/{book_id}/file")
     assert download.status_code == 200
     assert download.content == epub
+
+
+def test_upload_epub_3_extracts_metadata(admin_client: TestClient) -> None:
+    book_id = upload(admin_client, "whatever.epub", make_epub3(chapters=3)).json()["id"]
+    page = admin_client.get(f"/books/{book_id}").text
+    assert "A Modern Book" in page
+    assert "Grace Hopper" in page and "Some Illustrator" not in page
+    assert "Compilers · Book 3" in page
+    chapters = admin_client.get(f"/books/{book_id}/chapters").text
+    assert "Chapter 3" in chapters and "Start of the text" not in chapters  # not the landmarks
+    assert admin_client.get(f"/books/{book_id}/cover").headers["content-type"] == "image/jpeg"
+
+
+def test_replace_the_cover(admin_client: TestClient) -> None:
+    book_id = upload(admin_client, "a.epub", make_epub(with_cover=False)).json()["id"]
+    assert admin_client.get(f"/books/{book_id}/cover").status_code == 404
+
+    def send(picture: bytes):
+        form = {"title": "The Test Book"}
+        files = {"cover": ("cover.png", picture)}
+        return admin_client.post(
+            f"/books/{book_id}", data=form, files=files, follow_redirects=False
+        )
+
+    picture = io.BytesIO()
+    Image.new("RGB", (30, 45), "red").save(picture, "PNG")
+    assert send(picture.getvalue()).status_code == 303
+    cover = admin_client.get(f"/books/{book_id}/cover")
+    assert cover.status_code == 200 and cover.headers["content-type"] == "image/jpeg"
+
+    response = send(b"not a picture")
+    assert response.status_code == 422
+    assert "The cover image could not be read." in response.text
+    assert admin_client.get(f"/books/{book_id}/cover").content == cover.content
 
 
 def test_duplicate_upload_is_rejected(admin_client: TestClient) -> None:
@@ -156,8 +192,8 @@ def test_a_failed_copy_leaves_no_file_in_the_library(
 
     monkeypatch.setattr(shutil, "copyfileobj", full_disk)
     with pytest.raises(OSError, match="No space"):
-        storage.store_book(source, tmp_path / "library", "Author/Book.epub")
-    assert not (tmp_path / "library" / "Author" / "Book.epub").exists()
+        storage.store_book(source, 1, "Author/Book.epub")
+    assert not (storage.library_root(1) / "Author" / "Book.epub").exists()
 
 
 def test_upload_works_on_a_share_that_refuses_chmod(

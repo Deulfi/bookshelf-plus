@@ -1,4 +1,8 @@
+import pytest
 from fastapi.testclient import TestClient
+
+from bookshelf import __main__ as command_line
+from bookshelf.config import Settings
 
 from .conftest import ADMIN
 
@@ -82,6 +86,22 @@ def test_change_password(admin_client: TestClient) -> None:
         "/login", data={"username": "admin", "password": "newpass1"}, follow_redirects=False
     )
     assert response.status_code == 303
+
+
+@pytest.mark.parametrize("way", ["page", "command"])
+def test_a_password_reset_ends_the_old_logins(
+    admin_client: TestClient, settings: Settings, monkeypatch: pytest.MonkeyPatch, way: str
+) -> None:
+    other = TestClient(admin_client.app, follow_redirects=False)
+    other.post("/login", data={"username": ADMIN[0], "password": ADMIN[1]})
+    assert other.get("/").status_code == 200
+    if way == "page":  # administrators can reset their own password there too
+        admin_client.post("/admin/users/1/password", data={"password": "newpass1"})
+        assert admin_client.get("/", follow_redirects=False).status_code == 200
+    else:
+        monkeypatch.setenv("BOOKSHELF_DATA_DIR", str(settings.data_dir))
+        command_line.main(["set-password", ADMIN[0], "--password", "newpass1"])
+    assert other.get("/").status_code == 303
 
 
 def test_signing_in_again_returns_to_the_page_not_to_a_fragment(admin_client: TestClient) -> None:

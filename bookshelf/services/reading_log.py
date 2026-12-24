@@ -13,7 +13,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 
 from sqlalchemy import delete, func, select, update
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.orm import Session
 
 from ..db import IN_CHUNK
@@ -29,21 +29,25 @@ SESSION_GAP = 600  # a pause longer than this (seconds) starts a new reading ses
 def _add_to_hour(
     db: Session, user_id: int, document: str, at: int, seconds: int, last_read: int
 ) -> None:
-    """Add to the bucket of the hour ``at`` is in, created if needed. Two requests in the same
-    hour can both find it missing; the one that loses the insert uses the winner's row."""
-    key = (user_id, document, at - at % 3600)
-    row = db.get(WebReadingTime, key)
-    if row is None:
-        try:
-            with db.begin_nested():
-                row = WebReadingTime(user_id=user_id, document=document, hour=key[2], seconds=0)
-                db.add(row)
-        except IntegrityError:
-            row = db.get(WebReadingTime, key)
-            if row is None:
-                raise
-    row.seconds += seconds
-    row.last_read = max(row.last_read or 0, last_read)
+    """Add to the bucket of the hour ``at`` is in, created if needed. In one statement, because two
+    devices can report at the same moment. Nobody else can write from here until the commit, so
+    ``add_time`` can read a session and then change it."""
+    new = insert(WebReadingTime).values(
+        user_id=user_id,
+        document=document,
+        hour=at - at % 3600,
+        seconds=seconds,
+        last_read=last_read,
+    )
+    db.execute(
+        new.on_conflict_do_update(
+            index_elements=["user_id", "document", "hour"],
+            set_={
+                "seconds": WebReadingTime.seconds + new.excluded.seconds,
+                "last_read": func.max(WebReadingTime.last_read, new.excluded.last_read),
+            },
+        )
+    )
 
 
 def add_time(
@@ -77,7 +81,7 @@ def add_time(
             ReadingSession.user_id == user_id,
             ReadingSession.document == document,
             ReadingSession.device_id == device_id,
-            ReadingSession.ended_at <= now,  # offline reading arrives late (services/offline.py)
+            ReadingSession.ended_at <= now,  # offline reading arrives late (services/reading.py)
         )
         .order_by(ReadingSession.ended_at.desc())
         .limit(1)
@@ -155,6 +159,7 @@ def add_page_events(
         )
 
     session: ReadingSession | None = None
+    hours: dict[int, tuple[int, int]] = {}  # start of the hour: seconds, last read
     added = 0
     for event in events:
         if (event.start_time, event.page) in seen:
@@ -172,7 +177,9 @@ def add_page_events(
                 total_pages=event.total_pages,
             )
         )
-        _add_to_hour(db, user_id, document, start, seconds, last_read=end)
+        hour = start - start % 3600
+        in_hour, last_read = hours.get(hour, (0, 0))
+        hours[hour] = in_hour + seconds, max(last_read, end)
 
         fraction = min(event.page / event.total_pages, 1.0)
         if not near(session, start, end):
@@ -210,6 +217,8 @@ def add_page_events(
             )
             db.add(session)
         added += 1
+    for hour, (seconds, last_read) in hours.items():
+        _add_to_hour(db, user_id, document, hour, seconds, last_read)
     db.commit()
     return added
 

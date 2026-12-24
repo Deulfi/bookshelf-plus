@@ -111,6 +111,11 @@ export class Engine extends EventTarget {
             detail.data = Promise.resolve(detail.data).then(data => blockScripts(data, detail.type))
         })
         this.view.addEventListener('relocate', e => this.#relocated(e.detail))
+        // To remove search marks, foliate looks up the place of every match in the book again:
+        // seconds for thousands of them. Only the open chapter has marks.
+        this.view.deleteAnnotation = ({ value }) => {
+            for (const { overlayer } of this.renderer.getContents()) overlayer?.remove(value)
+        }
         // a link in the book (a footnote, a cross reference) is a jump too
         this.view.addEventListener('link', () => this.#jump())
         // forwarded so listeners can attach to each newly loaded section document

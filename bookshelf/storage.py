@@ -59,6 +59,8 @@ class BookFile(Protocol):
     def user_id(self) -> int: ...
     @property
     def file_path(self) -> str: ...
+    @property
+    def file_size(self) -> int: ...
 
 
 # Usernames as allowed by services/users.py; safe to use as a file name.
@@ -119,16 +121,30 @@ class Storage:
             except OSError as error:
                 logger.warning("Could not delete %s: %s", path, error)
 
+    def _roots(self, user_id: int) -> tuple[Path, ...]:
+        """The folders a user's books can be in: those from before the shared folder was set up
+        stay in the user's own."""
+        own = self.books_dir / str(user_id)
+        return (own,) if self.ingest_dir is None else (own, self.ingest_dir)
+
     def _locate(self, book: BookFile) -> tuple[Path, Path] | None:
-        if self.ingest_dir is not None:
-            path = self.ingest_dir / book.file_path
-            if _is_file(path):
-                return self.ingest_dir, path
-        root = self.books_dir / str(book.user_id)
-        path = root / book.file_path
-        if _is_file(path):
-            return root, path
-        return None
+        """The library root ``book``'s file is in, and the file. If both roots have a file at its
+        path, the shared one can be someone else's: the file with the known size counts, or else
+        the user's own."""
+        found = None
+        for root in self._roots(book.user_id):
+            path = root / book.file_path
+            size = _file_size(path)
+            if size == book.file_size:
+                return root, path
+            if size is not None:
+                found = found or (root, path)
+        return found
+
+    def own_file(self, book: BookFile) -> Path | None:
+        """``book``'s file if it is in the user's own folder, whatever the shared one has."""
+        path = self.books_dir / str(book.user_id) / book.file_path
+        return path if _file_size(path) == book.file_size else None
 
     def library_root(self, user_id: int) -> Path:
         """Where a user's books live: the shared ingest folder, or ``books/<user_id>/``."""
@@ -143,26 +159,31 @@ class Storage:
     def new_temp_path(self) -> Path:
         return self.tmp_dir / uuid.uuid4().hex
 
-    def unique_relative(self, root: Path, relative: str, own: Path | None = None) -> str:
-        """``relative`` or, if that name is taken, "Name (2).ext", "Name (3).ext", ...
+    def is_taken(self, user_id: int, relative: str | Path, own: Path | None = None) -> bool:
+        """True if one of the folders the user's books can be in has a file at ``relative``: a
+        book's path doesn't say which folder it is in.
 
         ``own`` is the file being renamed; it does not count as a collision with itself.
         """
+        targets = [root / relative for root in self._roots(user_id)]
+        return any(t.exists() and not (own is not None and _same_file(t, own)) for t in targets)
+
+    def unique_relative(self, user_id: int, relative: str, own: Path | None = None) -> str:
+        """``relative`` or, if that name is taken, "Name (2).ext", "Name (3).ext", ..."""
         candidate = Path(relative)
         number = 1
-        while True:
-            target = root / candidate
-            if not target.exists() or (own is not None and _same_file(target, own)):
-                return candidate.as_posix()
+        while self.is_taken(user_id, candidate, own):
             number += 1
             candidate = Path(relative).with_name(
                 f"{Path(relative).stem} ({number}){Path(relative).suffix}"
             )
+        return candidate.as_posix()
 
-    def store_book(self, source: Path, root: Path, relative: str) -> str:
-        """Copy a temp file into ``root`` without overwriting; returns the path used."""
+    def store_book(self, source: Path, user_id: int, relative: str) -> str:
+        """Copy a temp file into the user's library without overwriting; returns the path used."""
+        root = self.library_root(user_id)
         while True:
-            relative = self.unique_relative(root, relative)
+            relative = self.unique_relative(user_id, relative)
             target = root / relative
             target.parent.mkdir(parents=True, exist_ok=True)
             with source.open("rb") as src:
@@ -187,7 +208,8 @@ class Storage:
         located = self._locate(book)
         root, current = located if located else (self.library_root(book.user_id), None)
         relative = PurePosixPath(book.file_path).with_suffix(f".{fmt}").as_posix()
-        relative = self.unique_relative(root, relative, own=current)
+        if relative != book.file_path:
+            relative = self.unique_relative(book.user_id, relative, own=current)
         target = root / relative
         target.parent.mkdir(parents=True, exist_ok=True)
         staging = target.with_name(f".{uuid.uuid4().hex}.part")  # not longer for a long name
@@ -211,7 +233,7 @@ class Storage:
         if located is None:
             return None
         root, source = located
-        relative = self.unique_relative(root, relative, own=source)
+        relative = self.unique_relative(book.user_id, relative, own=source)
         target = root / relative
         if str(target) == str(source):
             return relative
@@ -337,13 +359,14 @@ class Storage:
         shutil.rmtree(self.user_files_dir(user_id), ignore_errors=True)
 
 
-def _is_file(path: Path) -> bool:
-    """``path.is_file()``, but it raises if the disk can't be read. Since Python 3.14 that method
-    says False then, and a scan would remove the book."""
+def _file_size(path: Path) -> int | None:
+    """The size of a file, None if there is none. Raises if the disk can't be read:
+    ``path.is_file()`` says False then since Python 3.14, and a scan would remove the book."""
     try:
-        return stat.S_ISREG(path.stat().st_mode)
+        result = path.stat()
     except (FileNotFoundError, NotADirectoryError):
-        return False
+        return None
+    return result.st_size if stat.S_ISREG(result.st_mode) else None
 
 
 def _same_file(a: Path, b: Path) -> bool:

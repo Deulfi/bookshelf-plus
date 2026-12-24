@@ -70,6 +70,17 @@ def read_member(archive: zipfile.ZipFile, name: str, limit: int = MAX_XML_BYTES)
     return archive.read(info)
 
 
+def read_cover(archive: zipfile.ZipFile, info: zipfile.ZipInfo) -> bytes | None:
+    """The cover picture; None if it is too large or damaged: the title and author still count."""
+    if info.file_size > MAX_COVER_BYTES:
+        return None
+    try:
+        return archive.read(info)
+    except Exception:  # zipfile raises many types
+        log.info("Could not read the cover %s", info.filename, exc_info=True)
+        return None
+
+
 def extract_metadata(path: Path, fmt: str, filename: str) -> BookMetadata:
     """Best-effort metadata: the format's extractor first, then filename heuristics."""
     metadata = BookMetadata()

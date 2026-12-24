@@ -11,6 +11,7 @@ positions in the file (see ``Section``), so the right chapter is found and set.
 
 from __future__ import annotations
 
+import contextlib
 import html.entities
 import posixpath
 import re
@@ -351,7 +352,8 @@ def _outline(path: str, mtime_ns: int, size: int) -> Outline:
             (i for i in manifest.values() if "nav" in (i.get("properties") or "").split()), None
         )
         if nav is not None:
-            entries = _nav_entries(archive, _join(base, nav.get("href", "")))
+            with contextlib.suppress(Exception):  # missing or damaged: the spine still counts
+                entries = _nav_entries(archive, _join(base, nav.get("href", "")))
         if not entries:
             spine = package.find(".//opf:spine", NS)
             ncx = manifest.get(spine.get("toc") if spine is not None else None)
@@ -361,7 +363,8 @@ def _outline(path: str, mtime_ns: int, size: int) -> Outline:
                     None,
                 )
             if ncx is not None:
-                entries = _ncx_entries(archive, _join(base, ncx.get("href", "")))
+                with contextlib.suppress(Exception):
+                    entries = _ncx_entries(archive, _join(base, ncx.get("href", "")))
 
     kept = [(href, title, fragment) for href, title, fragment in entries if href in position]
     return Outline(
@@ -378,12 +381,7 @@ def _outline(path: str, mtime_ns: int, size: int) -> Outline:
 def _section(path: str, _mtime_ns: int, _size: int, href: str) -> Section:
     """Block elements of one spine file, parsed once per file version."""
     with zipfile.ZipFile(path) as archive:
-        text = read_member(archive, href).decode("utf-8", "replace")
-    try:
-        root = ET.fromstring(text)
-    except ET.ParseError:
-        # XHTML files often use HTML entities (&nbsp;) that XML doesn't know.
-        root = ET.fromstring(_ENTITY.sub(_replace_entity, text))
+        root = _xhtml(archive, href)
     body = next((el for el in root.iter() if _local(el.tag) == "body"), None)
     paths: list[str] = []
     ids: dict[str, int] = {}
@@ -441,6 +439,16 @@ def _replace_entity(match: re.Match[str]) -> str:
     return char if char is not None else match.group(0)
 
 
+def _xhtml(archive: zipfile.ZipFile, name: str) -> ET.Element:
+    """The root element of an XHTML file: these often use HTML entities (&nbsp;) that XML doesn't
+    know."""
+    data = read_member(archive, name)
+    try:
+        return ET.fromstring(data)
+    except (ET.ParseError, LookupError, ValueError):  # the last two: encodings expat can't read
+        return ET.fromstring(_ENTITY.sub(_replace_entity, data.decode("utf-8", "replace")))
+
+
 def _join(base: str, href: str) -> str:
     return posixpath.normpath(posixpath.join(base, unquote(href.split("#", 1)[0])))
 
@@ -452,7 +460,7 @@ def _fragment(href: str) -> str | None:
 
 
 def _nav_entries(archive: zipfile.ZipFile, nav_path: str) -> list[tuple[str, str, str | None]]:
-    root = ET.fromstring(read_member(archive, nav_path))
+    root = _xhtml(archive, nav_path)
     base = posixpath.dirname(nav_path)
     navs = list(root.iter(f"{_XHTML}nav"))
     toc = next((n for n in navs if n.get(_EPUB_TYPE) == "toc"), navs[0] if navs else None)

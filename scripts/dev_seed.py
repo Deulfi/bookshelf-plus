@@ -333,7 +333,9 @@ def main() -> None:
             if progress is None:
                 continue
             if progress < 1:  # books in progress are kept on the e-reader
-                client.post(f"/books/{response.json()['id']}/device", data={"enabled": "true"})
+                answer = response.json()
+                book_id = answer.get("id") or answer["book_id"]  # "book_id": it was there already
+                client.post(f"/books/{book_id}/device", data={"enabled": "true"})
             with tempfile.TemporaryDirectory() as tmp:
                 path = Path(tmp, "book.epub")
                 path.write_bytes(data)

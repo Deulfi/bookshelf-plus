@@ -10,7 +10,18 @@ from datetime import datetime
 from pathlib import Path, PurePath
 from typing import BinaryIO
 
-from sqlalchemy import Select, String, and_, case, cast, delete, func, literal, select, update
+from sqlalchemy import (
+    Select,
+    String,
+    and_,
+    case,
+    cast,
+    delete,
+    func,
+    literal_column,
+    select,
+    update,
+)
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, aliased
 
@@ -34,6 +45,8 @@ CONTINUE_READING_LIMIT = 8
 _COPY_CHUNK = 1024 * 1024
 # Files modified more recently than this are still being written (sync tools, copies).
 SETTLE_SECONDS = 10
+# A file server's clock can be this many seconds ahead of ours.
+CLOCK_DRIFT = 600
 
 
 class LibraryError(Exception):
@@ -115,7 +128,6 @@ def import_book(
             raise DuplicateBookError(existing)
 
         metadata = extract_metadata(temp_path, fmt, filename)
-        root = storage.library_root(user.id)
         fields = naming.BookFields(
             title=metadata.title or PurePath(filename).stem,
             author=metadata.author,
@@ -126,7 +138,7 @@ def import_book(
             original_filename=filename,
         )
         relative = naming.render(storage.naming_pattern, fields, fmt)
-        stored_path = storage.store_book(temp_path, root, relative)
+        stored_path = storage.store_book(temp_path, user.id, relative)
         book = _register(
             db,
             storage,
@@ -345,16 +357,17 @@ def import_from_disk(db: Session, storage: Storage, user: User, path: Path) -> B
     relative = path.relative_to(root).as_posix()
 
     document_hash = partial_md5(path)
-    existing = db.scalar(
-        _duplicate_scope(storage, user).where(Book.partial_md5 == document_hash).limit(1)
-    )
-    if existing is not None:
+    same_file = _duplicate_scope(storage, user).where(Book.partial_md5 == document_hash)
+    copies = db.scalars(same_file).all()
+    for existing in copies:
         if existing.file_path != relative and storage.find_book_file(existing) is None:
             # The file was moved or renamed outside Bookshelf: follow it instead of leaving
             # a broken entry behind.
             existing.file_path = relative
             db.commit()
-        raise DuplicateBookError(existing)
+            break
+    if copies:
+        raise DuplicateBookError(copies[0])
 
     metadata = extract_metadata(path, fmt, path.name)
     book = _register(
@@ -382,19 +395,23 @@ def sync_library(
     if shared and not root.is_dir():
         return 0  # the shared folder is not mounted: never touch the database then
     root.mkdir(parents=True, exist_ok=True)
+    if shared:
+        _restore_own_files(db, storage, user, log)
     # Path -> (id, size) of the known books; a different size means a new version was copied
     # over the file. A same-size change is not looked for: that would mean hashing every file.
+    # Not other users' books in their own folders: the shared folder's file is a new book then.
+    # Two books can have the same path; the newer one is in the shared folder.
     known_paths = {
         row.file_path: (row.id, row.file_size)
         for row in db.execute(
-            _duplicate_scope(storage, user).with_only_columns(
-                Book.file_path, Book.id, Book.file_size
-            )
+            _duplicate_scope(storage, user)
+            .with_only_columns(Book.file_path, Book.id, Book.file_size, Book.user_id)
+            .order_by(Book.id)
         )
+        if row.user_id == user.id or storage.own_file(row) is None
     }
     imported = 0
     seen_files = 0
-    now = time.time()
     for path in storage.library_files(root):
         if detect_format(path.name) is None:
             continue
@@ -407,11 +424,11 @@ def sync_library(
                 log(f"skipped {printable}: the name is not valid UTF-8, please rename it")
             continue
         if relative in known_paths:
-            _refresh_if_changed(db, storage, path, *known_paths[relative], now=now, log=log)
+            _refresh_if_changed(db, storage, path, *known_paths[relative], log=log)
             continue
         try:
-            if now - path.stat().st_mtime < SETTLE_SECONDS:
-                continue  # still being written; picked up on the next scan
+            if _still_written(path.stat().st_mtime):
+                continue  # picked up on the next scan
             book = import_from_disk(db, storage, user, path)
         except DuplicateBookError:
             continue
@@ -432,14 +449,28 @@ def sync_library(
     return imported
 
 
+def _restore_own_files(
+    db: Session, storage: Storage, user: User, log: Callable[[str], None] | None
+) -> None:
+    """Point other users' books back at the file in their own folder: up to version 0.4.19 a scan
+    took a file at the same path in the shared folder for a new version of it."""
+    others = select(Book.id, Book.user_id, Book.file_path, Book.file_size).where(
+        Book.user_id != user.id
+    )
+    for row in db.execute(others).all():
+        own = storage.books_dir / str(row.user_id) / row.file_path
+        if own.is_file():
+            _refresh_if_changed(db, storage, own, row.id, row.file_size, log=log)
+
+
 def _measure_spines(db: Session, storage: Storage, user: User) -> None:
     """Fill in the spine length of EPUBs scanned by versions that didn't (0 if a file can't be
     read, so it isn't tried again): each file is opened once, on the first scan after updating."""
     missing = _duplicate_scope(storage, user).where(
         Book.format == "epub", Book.spine_length.is_(None)
     )
-    rows = db.execute(missing.with_only_columns(Book.id, Book.user_id, Book.file_path)).all()
-    for row in rows:
+    columns = (Book.id, Book.user_id, Book.file_path, Book.file_size)
+    for row in db.execute(missing.with_only_columns(*columns)).all():
         path = storage.find_book_file(row)
         if path is None:
             continue  # prune_missing deals with it
@@ -454,6 +485,12 @@ def _measure_spines(db: Session, storage: Storage, user: User) -> None:
         db.commit()  # opening the next file can take long: don't keep others from writing
 
 
+def _still_written(modified: float) -> bool:
+    """True if a file with this date may not be complete yet. Dates further in the future come from
+    USB sticks and servers in another time zone; waiting for those could take hours or years."""
+    return -CLOCK_DRIFT < time.time() - modified < SETTLE_SECONDS
+
+
 def _refresh_if_changed(
     db: Session,
     storage: Storage,
@@ -461,15 +498,19 @@ def _refresh_if_changed(
     book_id: int,
     size: int,
     *,
-    now: float,
     log: Callable[[str], None] | None,
 ) -> None:
     try:
         stat = path.stat()
-        if stat.st_size == size or now - stat.st_mtime < SETTLE_SECONDS:
+        if stat.st_size == size or _still_written(stat.st_mtime):
             return
         book = db.get(Book, book_id)
-        if book is not None and refresh_from_disk(db, storage, book, path) and log:
+        if book is None:
+            return
+        if storage.own_file(book) not in (None, path):
+            if log:
+                log(f"skipped {book.file_path}: books/{book.user_id} has another file at this path")
+        elif refresh_from_disk(db, storage, book, path) and log:
             log(f"updated #{book.id} “{book.title}”: the file changed ({book.file_path})")
     except Exception as error:  # one bad file must not stop the scan
         db.rollback()
@@ -490,7 +531,7 @@ def prune_missing(
         return 0  # library folder missing or empty: could be an unmounted share
     # Libraries can be large: stream only the columns needed to find the file (plain rows, no
     # ORM objects), then delete the few missing entries.
-    statement = select(Book.id, Book.user_id, Book.title, Book.file_path)
+    statement = select(Book.id, Book.user_id, Book.title, Book.file_path, Book.file_size)
     if user is not None:
         statement = statement.where(Book.user_id == user.id)
     missing: list[tuple[int, str, str]] = []  # id, path, log message
@@ -500,7 +541,7 @@ def prune_missing(
         # entries (and their edited metadata) of files that are still there.
         if storage.is_hidden(row.file_path):
             reason = "hidden folder"
-        elif storage.find_book_file(row) is None:  # only reads user_id and file_path
+        elif storage.find_book_file(row) is None:  # reads user_id, file_path and file_size
             reason = "file is gone"
         else:
             continue
@@ -662,7 +703,10 @@ STACK_DEPTH = 2  # covers shown behind a series card
 
 def _series_key():
     """Partition key: the series (case-insensitive), or the book itself without one."""
-    return func.coalesce(func.casefold(Book.series), literal("#", String) + cast(Book.id, String))
+    # Constants as SQL text, here and in ``in_series``: with parameters SQLite can't tell that the
+    # windows below share one order, and sorts all books again for each of them.
+    hash_sign = literal_column("'#'", String)
+    return func.coalesce(func.casefold(Book.series), hash_sign + cast(Book.id, String))
 
 
 def _find_grouped(
@@ -675,7 +719,7 @@ def _find_grouped(
     offset: int,
 ) -> BookPage:
     part = _series_key()
-    in_series = (func.coalesce(Book.series_index, 0).desc(), Book.id.desc())
+    in_series = (func.coalesce(Book.series_index, literal_column("0")).desc(), Book.id.desc())
     inner = _scoped(
         select(
             Book.id.label("book_id"),

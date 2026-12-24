@@ -2,12 +2,17 @@
 
 from __future__ import annotations
 
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import suppress
 
+import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import event, select
 
 from bookshelf.models import ReadingSession, WebReadingTime
+from bookshelf.services import reading_log
 
 from .conftest import make_epub, upload
 
@@ -84,6 +89,27 @@ def test_late_reading_keeps_its_time_and_counts_once(admin_client: TestClient) -
     assert (position["percentage"], position["timestamp"]) == (0.5, yesterday + 300)
 
 
+def test_late_reading_sent_twice_at_once_counts_once(
+    admin_client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """When the network is back, every open reader page sends the same list."""
+    book = _setup(admin_client)
+    add_time, both = reading_log.add_time, threading.Barrier(2)
+
+    def add_time_together(*args, **values) -> None:
+        with suppress(threading.BrokenBarrierError):
+            both.wait(timeout=0.5)  # time for the other request to get here as well
+        add_time(*args, **values)
+
+    monkeypatch.setattr(reading_log, "add_time", add_time_together)
+    item = _item(book, int(time.time()) - 3600)
+    with ThreadPoolExecutor(2) as pool:
+        answers = pool.map(lambda _: _send(admin_client, book, item).json(), range(2))
+        assert list(answers) == [{"added": 1}] * 2
+    assert [session.seconds for session in _rows(admin_client, ReadingSession)] == [300]
+    assert sum(row.seconds for row in _rows(admin_client, WebReadingTime)) == 300
+
+
 def test_late_reading_does_not_replace_a_newer_position(admin_client: TestClient) -> None:
     book = _setup(admin_client)
     newer = {"progress": "/body/DocFragment[1]/body/p[2]", "fraction": 0.8, "seconds": 60}
@@ -99,9 +125,10 @@ def test_time_alone_does_not_replace_a_newer_position(admin_client: TestClient) 
     book = _setup(admin_client)
     here = {"progress": "/body/DocFragment[1]/body/p[1]", "fraction": 0.4, "device_id": "phone"}
     newer = {"progress": "/body/DocFragment[1]/body/p[2]", "fraction": 0.8, "device_id": "kobo"}
+    now = int(time.time())
     for body in ({**here, "seconds": 60}, newer, {**here, "seconds": 30, "time_only": True}):
         assert admin_client.put(book["positionUrl"], json=body).status_code == 200
-    late = _item(book, int(time.time()), time_only=True)
+    late = _item(book, now, time_only=True)
     assert _send(admin_client, book, late).json() == {"added": 1}
     assert admin_client.get(book["positionUrl"]).json()["percentage"] == 0.8
     [session] = _rows(admin_client, ReadingSession)

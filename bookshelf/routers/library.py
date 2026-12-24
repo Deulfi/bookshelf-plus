@@ -103,11 +103,13 @@ def _may_scan(request: Request, user: User) -> bool:
     return not request.app.state.scanner.shared or user.is_admin
 
 
-def _scan_status(request: Request) -> dict[str, object]:
+def _scan_status(request: Request, user: User) -> dict[str, object]:
+    """``running`` can be another user's scan; the rest is about this user's folder."""
     scanner = request.app.state.scanner
-    result = scanner.last_result
+    result = scanner.result_for(user.id)
     return {
         "running": scanner.running,
+        "finished": result.finished_at.isoformat() if result else None,
         "imported": result.imported if result else 0,
         "removed": result.removed if result else 0,
         "error": result.error if result else None,
@@ -116,16 +118,18 @@ def _scan_status(request: Request) -> dict[str, object]:
 
 @router.post("/api/library/scan")
 def start_scan(request: Request, user: CurrentUser) -> JSONResponse:
-    """Scan the user's library folder for added or removed files, in the background."""
+    """Scan the user's library folder for added or removed files, in the background. Answers with
+    the result before that: the scan is done once ``finished`` changes."""
     if not _may_scan(request, user):
         return JSONResponse({"error": "Only administrators can scan the library folder."}, 403)
+    status = _scan_status(request, user)
     started = request.app.state.scanner.scan_in_background(user.id)
-    return JSONResponse({**_scan_status(request), "started": started}, status_code=202)
+    return JSONResponse({**status, "running": True, "started": started}, status_code=202)
 
 
 @router.get("/api/library/scan")
-def scan_status(request: Request, _user: CurrentUser) -> JSONResponse:
-    return JSONResponse(_scan_status(request))
+def scan_status(request: Request, user: CurrentUser) -> JSONResponse:
+    return JSONResponse(_scan_status(request, user))
 
 
 @router.post("/api/books")
