@@ -149,7 +149,7 @@ def opensearch(request: Request, user: BasicAuthUser) -> Response:
     )
 
 
-@router.get("/books/{book_id}/file")
+@router.api_route("/books/{book_id}/file", methods=["GET", "HEAD"])  # HEAD: KOReader, for the name
 def download(db: DB, user: BasicAuthUser, storage: AppStorage, book_id: int) -> Response:
     return book_file_response(storage, entry_or_404(db, user, book_id).book)
 

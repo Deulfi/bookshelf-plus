@@ -2,16 +2,19 @@
 
 from __future__ import annotations
 
+import errno
 import os
 import sys
 import time
 from pathlib import Path
 
 import pytest
+from sqlalchemy.orm import Session
 
 from bookshelf.config import Settings
 from bookshelf.db import init_database
-from bookshelf.models import User
+from bookshelf.models import Book, User
+from bookshelf.services import covers
 from bookshelf.services import library as library_service
 from bookshelf.services.naming import DEFAULT_PATTERN, BookFields, render
 from bookshelf.storage import Storage
@@ -93,6 +96,37 @@ def test_orphan_cover_removed_and_live_cover_kept(env):
     assert storage.cover_path(book.id).exists()
 
 
+def test_a_scan_keeps_the_covers_of_books_added_meanwhile(env, monkeypatch):
+    db, storage, user, ingest = env
+
+    def add(title: str) -> Book:
+        path = _drop(ingest, f"{title}.epub", make_epub(title=title, with_cover=True))
+        return library_service.import_from_disk(db, storage, user, path)
+
+    with Session(db.get_bind()) as scan:
+        save_cover, read_ids = covers.save_cover, scan.scalars
+
+        def save_then_scan(data, target):
+            saved = save_cover(data, target)
+            storage.remove_orphan_covers(scan)
+            return saved
+
+        with monkeypatch.context() as patched:
+            patched.setattr(covers, "save_cover", save_then_scan)
+            first = add("First")
+
+        def read_then_add(statement):
+            ids = read_ids(statement).all()
+            add("Second")
+            return ids
+
+        monkeypatch.setattr(scan, "scalars", read_then_add)
+        storage.remove_orphan_covers(scan)
+
+    assert first.has_cover
+    assert len(list(storage.covers_dir.glob("*.jpg"))) == 2
+
+
 def test_sync_does_not_delete_unrelated_empty_folders(env):
     db, storage, user, ingest = env
     _drop(ingest, "A/Book.epub", make_epub(title="A", series=None))
@@ -113,6 +147,25 @@ def test_sync_prunes_books_whose_file_is_gone(env):
     assert library_service.prune_missing(db, storage) == 1
     assert not storage.cover_path(book.id).exists()
     assert library_service.find_books(db, user).entries[0].book.title == "Stay"
+
+
+def test_a_disk_error_does_not_remove_books(env, monkeypatch):
+    db, storage, user, ingest = env
+    path = _drop(ingest, "A/Book.epub", make_epub(title="A", series=None))
+    library_service.import_from_disk(db, storage, user, path)
+    read_stat = Path.stat
+
+    def unreadable(self: Path, **kwargs: bool) -> os.stat_result:
+        if self == path:
+            raise OSError(errno.EIO, "Input/output error")
+        return read_stat(self, **kwargs)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(Path, "stat", unreadable)
+        patched.setattr(Path, "is_file", lambda self: self != path)  # as in Python 3.14
+        with pytest.raises(OSError):
+            library_service.prune_missing(db, storage)
+    assert len(library_service.find_books(db, user).entries) == 1
 
 
 def test_prune_is_skipped_when_library_folder_is_empty(env):

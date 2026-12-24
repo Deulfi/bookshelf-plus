@@ -32,6 +32,7 @@ import logging
 import os
 import re
 import shutil
+import stat
 import time
 import uuid
 from collections.abc import Iterator
@@ -121,11 +122,11 @@ class Storage:
     def _locate(self, book: BookFile) -> tuple[Path, Path] | None:
         if self.ingest_dir is not None:
             path = self.ingest_dir / book.file_path
-            if path.is_file():
+            if _is_file(path):
                 return self.ingest_dir, path
         root = self.books_dir / str(book.user_id)
         path = root / book.file_path
-        if path.is_file():
+        if _is_file(path):
             return root, path
         return None
 
@@ -304,8 +305,10 @@ class Storage:
 
     def remove_orphan_covers(self, db: Session) -> None:
         """Delete cover files whose book no longer exists (one query, not one per cover)."""
+        # The covers first: an upload saves its book before the cover, so its book is known then.
+        covers = list(self.covers_dir.glob("*.jpg"))
         live = set(db.scalars(select(Book.id)))
-        for cover in self.covers_dir.glob("*.jpg"):
+        for cover in covers:
             if not cover.stem.isdigit() or int(cover.stem) not in live:
                 cover.unlink(missing_ok=True)
 
@@ -332,6 +335,15 @@ class Storage:
     def delete_user_dir(self, user_id: int) -> None:
         shutil.rmtree(self.books_dir / str(user_id), ignore_errors=True)
         shutil.rmtree(self.user_files_dir(user_id), ignore_errors=True)
+
+
+def _is_file(path: Path) -> bool:
+    """``path.is_file()``, but it raises if the disk can't be read. Since Python 3.14 that method
+    says False then, and a scan would remove the book."""
+    try:
+        return stat.S_ISREG(path.stat().st_mode)
+    except (FileNotFoundError, NotADirectoryError):
+        return False
 
 
 def _same_file(a: Path, b: Path) -> bool:

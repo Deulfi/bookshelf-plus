@@ -90,7 +90,7 @@ def add_late_reading(db: Session, storage: Storage, user: User, item: LateReadin
     fraction, start_fraction = item.fraction, item.start_fraction
     if item.document != book.partial_md5:
         if item.title != book.title:
-            return False  # ids are reused: this is another book
+            return False  # another book: before migration 0015, ids were given out again
         # A new version of the file: positions still fit, percentages are measured again.
         outline = chapters.outline_of(storage, book)
         if outline is not None:

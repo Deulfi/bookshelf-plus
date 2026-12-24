@@ -184,10 +184,9 @@ def offline_reading(
 
 class PositionBody(BaseModel):
     """Position reported by the browser reader. ``progress`` is a KOReader XPointer for EPUBs
-    (so KOReader and Readest can open it) or a foliate CFI; ``cfi`` is the older field name."""
+    (so KOReader and Readest can open it) or a foliate CFI."""
 
     progress: str = Field(default="", max_length=4000)
-    cfi: str = Field(default="", max_length=4000)
     fraction: float = Field(allow_inf_nan=False)
     device: str = "Web reader"
     device_id: str = ""
@@ -198,10 +197,9 @@ class PositionBody(BaseModel):
 
 def _position(record: ReadingProgress | None) -> dict[str, Any]:
     if record is None:
-        return {"progress": None, "cfi": None, "percentage": None}
+        return {"progress": None, "percentage": None}
     return {
         "progress": record.progress,
-        "cfi": record.progress,  # older reader scripts
         "percentage": record.percentage,
         "device": record.device,
         "device_id": record.device_id,
@@ -221,13 +219,12 @@ def put_position(body: PositionBody, db: DB, user: CurrentUser, book_id: int) ->
     """Save the reader position into the KOReader sync record. Foliate's 0–1 fraction becomes
     the record's percentage, in the same units the KOReader sync protocol uses."""
     entry = entry_or_404(db, user, book_id)
-    position = body.progress or body.cfi
-    if not position:
+    if not body.progress:
         return JSONResponse({"error": "No position given."}, status_code=422)
     record = reading.add_reading(
         db,
         entry,
-        position=position,
+        position=body.progress,
         fraction=body.fraction,
         seconds=body.seconds,
         device=body.device.strip() or "Web reader",

@@ -106,6 +106,24 @@ def test_corrupt_file_is_ignored(client: TestClient) -> None:
     assert _load(client, 1, ZoneInfo("UTC")) is None
 
 
+def test_impossible_times_are_left_out(tmp_path: Path) -> None:
+    path, md5, start = tmp_path / "statistics.sqlite3", "e" * 32, ts(2026, 6, 1)
+    reads = [
+        (start, 1, 60),
+        (start * 1000, 2, 60),
+        (-5_000_000, 3, 60),
+        ("soon", 4, 60),
+        (start + 60, 5, 10**15),
+    ]
+    make_statistics_db(path, [{"title": "Emma", "md5": md5, "pages": 9, "reads": reads}])
+    overall = koreader_stats.overall(path, BERLIN)
+    assert overall.days == ((date(2026, 6, 1), 60),)
+    assert overall.pages_read == 1
+    assert overall.books == (koreader_stats.book(path, md5),)
+    assert overall.books[0].last_read == datetime(2026, 6, 1, 12, 1)
+    assert [sitting.started for sitting in koreader_stats.sittings(path, md5)] == [start]
+
+
 def test_stats_page_and_book_page(admin_client: TestClient, tmp_path: Path) -> None:
     empty = admin_client.get("/stats")
     assert empty.status_code == 200

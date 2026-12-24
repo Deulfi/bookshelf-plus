@@ -10,7 +10,8 @@ from __future__ import annotations
 import logging
 import sqlite3
 from collections import defaultdict
-from contextlib import closing
+from collections.abc import Iterator
+from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from datetime import date, datetime
 from functools import lru_cache
@@ -96,7 +97,7 @@ def _version(path: Path) -> tuple[str, int, int] | None:
 def _load_overall(path: str, _mtime_ns: int, _size: int, tz_key: str) -> Overall | None:
     tz = ZoneInfo(tz_key)
     try:
-        with closing(_connect(Path(path))) as conn:
+        with _open(path) as conn:
             days: dict[date, int] = defaultdict(int)
             # Aggregate per hour in SQL, then map hours to local days (handles DST correctly).
             for hour, seconds in conn.execute(
@@ -127,7 +128,7 @@ def _load_sessions(path: str, _mtime_ns: int, _size: int, md5: str) -> tuple[Sit
     new session. The page count is the one KOReader recorded with that page (it changes with
     the font size), else the book's."""
     try:
-        with closing(_connect(Path(path))) as conn:
+        with _open(path) as conn:
             rows = conn.execute(
                 f"""WITH reads AS (
                         SELECT p.start_time AS start, p.duration AS duration, p.page AS page,
@@ -165,7 +166,7 @@ def _load_sessions(path: str, _mtime_ns: int, _size: int, md5: str) -> tuple[Sit
 @lru_cache(maxsize=256)
 def _load_book(path: str, _mtime_ns: int, _size: int, md5: str) -> BookStats | None:
     try:
-        with closing(_connect(Path(path))) as conn:
+        with _open(path) as conn:
             row = conn.execute(
                 """SELECT MAX(b.title), MAX(b.authors), b.md5, MAX(b.pages), SUM(p.duration),
                           COUNT(DISTINCT p.id_book || ':' || p.page), MAX(p.start_time + p.duration)
@@ -179,12 +180,22 @@ def _load_book(path: str, _mtime_ns: int, _size: int, md5: str) -> BookStats | N
     return _book_row(row) if row and row[4] else None
 
 
-def _connect(path: Path) -> sqlite3.Connection:
+@contextmanager
+def _open(path: str) -> Iterator[sqlite3.Connection]:
     # Read-only and "immutable": never create journals or locks next to KOReader's file.
-    conn = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro&immutable=1", uri=True)
-    conn.execute("PRAGMA query_only = ON")
-    conn.execute("PRAGMA trusted_schema = OFF")
-    return conn
+    uri = f"{Path(path).resolve().as_uri()}?mode=ro&immutable=1"
+    with closing(sqlite3.connect(uri, uri=True)) as conn:
+        conn.execute("PRAGMA trusted_schema = OFF")
+        # Takes the place of the table in all queries. Pages read before 1970 or after 2100 are
+        # left out: something else wrote them (milliseconds, say), and they break the dates. The
+        # "+" keeps SQLite from searching by time: a book's numbers would take 40 times as long.
+        conn.execute(
+            """CREATE TEMP VIEW page_stat_data AS SELECT * FROM main.page_stat_data
+               WHERE +start_time BETWEEN 0 AND 4102444800
+                 AND duration BETWEEN 0 AND 86400"""
+        )
+        conn.execute("PRAGMA query_only = ON")
+        yield conn
 
 
 def _book_row(row: tuple) -> BookStats:

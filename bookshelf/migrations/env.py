@@ -27,5 +27,5 @@ else:  # invoked from the alembic CLI
     settings.data_dir.mkdir(parents=True, exist_ok=True)
     # Foreign keys off, or batch mode's DROP TABLE cascades (see db.foreign_keys_off).
     engine = make_engine(settings.database_url)
-    with foreign_keys_off(engine) as cli_connection, cli_connection.begin():
+    with foreign_keys_off(engine) as cli_connection:
         _run(cli_connection)

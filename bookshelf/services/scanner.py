@@ -133,7 +133,8 @@ class LibraryScanner:
         if not self.lock.acquire(blocking=False):
             return None
         try:
-            self._started_at = time.monotonic()
+            if user_id is None or self.shared:  # one user's folder doesn't replace the timer's scan
+                self._started_at = time.monotonic()
             messages: list[str] = []
             result = ScanResult(finished_at=utcnow())
             try:

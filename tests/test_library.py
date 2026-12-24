@@ -81,6 +81,13 @@ def test_edit_and_delete_book(admin_client: TestClient) -> None:
     assert admin_client.get(f"/books/{book_id}").status_code == 404
 
 
+def test_the_id_of_a_deleted_book_is_not_given_out_again(admin_client: TestClient) -> None:
+    wrong = upload(admin_client, "a.epub", make_epub(title="Wrong file")).json()["id"]
+    admin_client.post(f"/books/{wrong}/delete", follow_redirects=False)
+    right = upload(admin_client, "b.epub", make_epub(title="Right file")).json()["id"]
+    assert right != wrong  # a KOReader that got the wrong one would not see a new link
+
+
 def test_libraries_are_private(admin_client: TestClient, client: TestClient) -> None:
     book_id = upload(admin_client, "a.epub", make_epub()).json()["id"]
     admin_client.post("/admin/users", data={"username": "bob", "password": "bobpass1"})
@@ -100,18 +107,18 @@ def test_position_roundtrip(admin_client: TestClient) -> None:
     empty = admin_client.get(f"/api/books/{book_id}/position")
     assert empty.status_code == 200
     [saved] = admin_client.get(f"/api/offline?opened={book_id}").json()["books"]
-    nowhere = {"progress": None, "cfi": None, "percentage": None}
+    nowhere = {"progress": None, "percentage": None}
     assert empty.json() == {**nowhere, "document": saved["document"]}
 
-    # older reader scripts send "cfi"
     cfi = "epubcfi(/6/2[para:1]{1})"
-    put = admin_client.put(f"/api/books/{book_id}/position", json={"cfi": cfi, "fraction": 0.42})
+    report = {"progress": cfi, "fraction": 0.42}
+    put = admin_client.put(f"/api/books/{book_id}/position", json=report)
     assert put.status_code == 200
     assert put.json()["progress"] == cfi
     assert put.json()["percentage"] == 0.42
 
     got = admin_client.get(f"/api/books/{book_id}/position").json()
-    assert got["progress"] == got["cfi"] == cfi
+    assert got["progress"] == cfi
     assert got["percentage"] == 0.42
     assert got["device"] == "Web reader"
 
@@ -122,9 +129,8 @@ def test_position_roundtrip(admin_client: TestClient) -> None:
 
 def test_position_requires_login(client: TestClient) -> None:
     assert client.get("/api/books/1/position").status_code == 401
-    assert (
-        client.put("/api/books/1/position", json={"cfi": "x", "fraction": 0.5}).status_code == 401
-    )
+    report = {"progress": "x", "fraction": 0.5}
+    assert client.put("/api/books/1/position", json=report).status_code == 401
 
 
 def test_position_is_private(admin_client: TestClient, client: TestClient) -> None:
@@ -133,10 +139,8 @@ def test_position_is_private(admin_client: TestClient, client: TestClient) -> No
     admin_client.post("/logout")
     client.post("/login", data={"username": "bob", "password": "bobpass1"})
     assert client.get(f"/api/books/{book_id}/position").status_code == 404
-    assert (
-        client.put(f"/api/books/{book_id}/position", json={"cfi": "x", "fraction": 0.5}).status_code
-        == 404
-    )
+    report = {"progress": "x", "fraction": 0.5}
+    assert client.put(f"/api/books/{book_id}/position", json=report).status_code == 404
 
 
 def test_a_failed_copy_leaves_no_file_in_the_library(

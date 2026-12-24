@@ -11,6 +11,7 @@ from __future__ import annotations
 import time
 
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from ..models import Book, ReadingProgress
@@ -34,15 +35,25 @@ def save_progress(
     timestamp: int | None = None,
 ) -> ReadingProgress:
     """Store a position; ``timestamp`` is when it was read, if not just now."""
+    values = {
+        "progress": progress,
+        "percentage": min(max(percentage, 0.0), 1.0),
+        "device": device[:200],
+        "device_id": device_id[:200],
+        "timestamp": int(time.time()) if timestamp is None else timestamp,
+    }
     record = get_progress(db, user_id, document)
     if record is None:
-        record = ReadingProgress(user_id=user_id, document=document)
-        db.add(record)
-    record.progress = progress
-    record.percentage = min(max(percentage, 0.0), 1.0)
-    record.device = device[:200]
-    record.device_id = device_id[:200]
-    record.timestamp = int(time.time()) if timestamp is None else timestamp
+        try:
+            with db.begin_nested():
+                record = ReadingProgress(user_id=user_id, document=document, **values)
+                db.add(record)
+        except IntegrityError:  # two first positions at once: the other request was faster
+            record = get_progress(db, user_id, document)
+            if record is None:
+                raise
+    for name, value in values.items():
+        setattr(record, name, value)
     db.commit()
     return record
 

@@ -1,3 +1,5 @@
+import re
+from urllib.parse import unquote
 from xml.etree import ElementTree as ET
 
 from fastapi.testclient import TestClient
@@ -41,6 +43,24 @@ def test_acquisition_feed_search_and_download(admin_client: TestClient) -> None:
 
     search = ET.fromstring(admin_client.get("/opds/books?q=austen", auth=ADMIN).content)
     assert [e.findtext(f"{ATOM}title") for e in search.iter(f"{ATOM}entry")] == ["Emma"]
+
+
+def test_koreader_can_ask_for_the_file_name(admin_client: TestClient) -> None:
+    for name in ("Emma, 2nd ed.epub", "Ödön’s 100% “new” book.epub"):
+        epub = make_epub(title=name, series=None)
+        book_id = upload(admin_client, name, epub).json()["id"]
+        answer = admin_client.head(f"/opds/books/{book_id}/file", auth=ADMIN)
+        assert answer.status_code == 200 and answer.content == b""
+        assert int(answer.headers["content-length"]) == len(epub)
+        names = re.fullmatch(
+            r"""attachment; filename="([^"]+)"; filename\*=utf-8''(\S+)""",
+            answer.headers["content-disposition"],
+        )
+        assert [unquote(part) for part in names.groups()] == [name, name]
+    assert (
+        'filename="Emma, 2nd ed.epub"'
+        in admin_client.get("/books/1/file").headers["content-disposition"]
+    )
 
 
 def test_opensearch_description(admin_client: TestClient) -> None:

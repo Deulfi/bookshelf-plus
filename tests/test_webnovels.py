@@ -13,7 +13,8 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
+from sqlalchemy.exc import IntegrityError
 
 from bookshelf.config import Settings
 from bookshelf.main import create_app
@@ -468,10 +469,100 @@ def test_cancel_stops_a_running_import(configured_client: TestClient) -> None:
         assert record.job_id is None
 
 
-def test_add_empty_url_shows_an_error(configured_client: TestClient) -> None:
-    response = configured_client.post("/webnovels", data={"url": ""}, follow_redirects=False)
+@pytest.mark.parametrize("button", ["cancel", "delete"])
+@pytest.mark.parametrize(
+    ("waiting_for", "crawl"),
+    [
+        ("job", _running(10)),
+        ("submit_make_epub", _done(novel_id="nv1")),
+        ("download_epub", _done(novel_id="nv1")),
+    ],
+)
+def test_canceling_while_lncrawl_is_answering(
+    configured_client: TestClient, waiting_for: str, crawl: Job, button: str
+) -> None:
+    fake = FakeClient(make_epub(), {"job-fetch": crawl, "job-render": _done()})
+    _use(configured_client, fake)
+    configured_client.post("/webnovels", data={"url": URL})
+    answer = getattr(fake, waiting_for)
+
+    def answer_late(*args: object) -> object:
+        setattr(fake, waiting_for, answer)
+        configured_client.post(f"/webnovels/1/{button}", follow_redirects=False)
+        configured_client.post("/webnovels", data={"url": f"{URL}/next"})
+        return answer(*args)
+
+    setattr(fake, waiting_for, answer_late)
+    for _ in range(4):
+        configured_client.post("/webnovels/1/status")
+
+    with configured_client.app.state.sessionmaker() as db:
+        assert db.scalar(select(func.count(Book.id))) == 0
+        record = db.get(WebnovelImport, 1)
+        if button == "delete":
+            assert record is None
+        else:
+            assert (record.state, record.message) == ("canceled", "Canceled.")
+        next_one = db.get(WebnovelImport, 2)
+        assert (next_one.state, next_one.source_url) == ("running", f"{URL}/next")
+    if waiting_for == "submit_make_epub":
+        assert fake.submitted[-1] == ("cancel", "job-render")
+
+
+def test_a_novel_added_twice_is_imported_once(
+    configured_client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    jobs = {"job-fetch": _done(novel_id="nv1"), "job-render": _done()}
+    _use(configured_client, FakeClient(make_epub(), jobs))
+    for _ in range(2):  # a double click
+        configured_client.post("/webnovels", data={"url": URL})
+    first = _advance_to_done(configured_client, 1)
+    # Both can finish at the same moment. The slower one gets an error, and the next poll goes on.
+    with monkeypatch.context() as patched:
+        patched.setattr(webnovels, "for_book", lambda *args: None)
+        with pytest.raises(IntegrityError):
+            _advance_to_done(configured_client, 2)
+    second = _advance_to_done(configured_client, 2)
+    assert (first.state, second.state) == ("ready", "ready")
+    assert first.book_id is not None and second.book_id is None
+    # Only one of them keeps the book up to date.
+    assert configured_client.get("/webnovels").text.count("Check for new chapters") == 1
+
+
+def test_waiting_for_lncrawl_holds_no_database_connection(configured_client: TestClient) -> None:
+    pool = configured_client.app.state.sessionmaker.kw["bind"].pool
+    held: dict[str, int] = {}
+
+    class Watched(FakeClient):
+        def __getattribute__(self, name: str) -> object:
+            if name in vars(FakeClient):  # a call, not a field
+                held[name] = max(held.get(name, 0), pool.checkedout())
+            return super().__getattribute__(name)
+
+    epub = make_epub()
+    jobs = {"job-fetch": _done(novel_id="nv1"), "job-render": _done(), "job-latest": _done()}
+    book_id = upload(configured_client, "own.epub", make_epub(title="Own")).json()["id"]
+    _use(configured_client, Watched(epub, jobs))
+    configured_client.post("/webnovels", data={"url": URL})
+    configured_client.post(f"/books/{book_id}/link", data={"url": URL})
+    for rid in (1, 1, 2, 2):
+        configured_client.post(f"/webnovels/{rid}/status")
+    assert held == dict.fromkeys(
+        ("submit_fetch", "job", "submit_make_epub", "submit_fetch_latest")
+        + ("latest_epub", "download_epub"),
+        0,
+    )
+
+
+@pytest.mark.parametrize(
+    ("url", "error"), [("", "Enter a novel URL"), ("http://[abc", "Enter a web address starting")]
+)
+def test_an_unusable_url_shows_an_error(
+    configured_client: TestClient, url: str, error: str
+) -> None:
+    response = configured_client.post("/webnovels", data={"url": url}, follow_redirects=False)
     assert response.status_code == 422
-    assert "Enter a novel URL" in response.text
+    assert error in response.text
 
 
 def test_delete_removes_the_record_but_keeps_the_book(configured_client: TestClient) -> None:
@@ -530,6 +621,29 @@ def test_link_rejects_an_already_linked_book(configured_client: TestClient) -> N
     )
     assert second.status_code == 422
     assert "already linked" in second.text
+
+
+def test_linking_a_book_twice_at_once(configured_client: TestClient) -> None:
+    book_id = upload(configured_client, "local.epub", make_epub(series=None)).json()["id"]
+    fake = FakeClient(make_epub(), {})
+    _use(configured_client, fake)
+    submit = fake.submit_fetch
+
+    def submit_slowly(*args: object, **kwargs: object) -> str:
+        fake.submit_fetch = submit  # type: ignore[method-assign]
+        faster = configured_client.post(
+            f"/books/{book_id}/link", data={"url": URL}, follow_redirects=False
+        )
+        assert faster.status_code == 303
+        submit(*args, **kwargs)
+        return "job-second"
+
+    fake.submit_fetch = submit_slowly  # type: ignore[method-assign]
+    slower = configured_client.post(
+        f"/books/{book_id}/link", data={"url": URL}, follow_redirects=False
+    )
+    assert slower.status_code == 422 and "already linked" in slower.text
+    assert fake.submitted[-1] == ("cancel", "job-second")
 
 
 def test_relinking_after_a_failed_link_is_allowed(configured_client: TestClient) -> None:
@@ -713,7 +827,7 @@ def test_a_queued_fetch_is_sent_again_only_if_lncrawl_was_not_reached(
     _, rid = _linked_book(configured_client, "ready", "nv1")
     fake = FakeClient(b"", {})
     _use(configured_client, fake)
-    errors = [webnovels.WebnovelUnavailable("down"), webnovels.WebnovelNoAnswer("No answer.")]
+    errors = [webnovels.WebnovelUnavailable("down"), webnovels.WebnovelError("No answer.")]
 
     def submit(novel_id: str) -> str:
         raise errors.pop(0)

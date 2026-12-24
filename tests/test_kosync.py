@@ -1,8 +1,10 @@
+import pytest
 from fastapi.testclient import TestClient
 
 from bookshelf.config import Settings
 from bookshelf.main import create_app
 from bookshelf.security import md5_hex
+from bookshelf.services import progress
 
 from .conftest import ADMIN, make_epub, upload
 
@@ -55,6 +57,27 @@ def test_progress_roundtrip_and_library_integration(admin_client: TestClient) ->
     assert "Continue reading" in library.text
     assert "42%" in library.text
     assert "Kobo Libra 2" not in library.text  # only the book page names the device
+
+
+def test_two_devices_send_the_first_position_at_once(
+    admin_client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    look_up = progress.get_progress
+
+    def send(device: str) -> int:
+        body = {"document": "d" * 32, "progress": device, "percentage": 0.5, "device": device}
+        return admin_client.put("/syncs/progress", json=body, headers=HEADERS).status_code
+
+    def look_up_slowly(*args: object) -> object:
+        record = look_up(*args)
+        monkeypatch.setattr(progress, "get_progress", look_up)
+        assert send("faster") == 200
+        return record
+
+    monkeypatch.setattr(progress, "get_progress", look_up_slowly)
+    assert send("slower") == 200
+    saved = admin_client.get(f"/syncs/progress/{'d' * 32}", headers=HEADERS).json()
+    assert (saved["progress"], saved["device"]) == ("slower", "slower")
 
 
 def test_pdf_page_number_progress(admin_client: TestClient) -> None:

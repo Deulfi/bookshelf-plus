@@ -93,8 +93,9 @@ def from_filename(filename: str) -> BookMetadata:
     return BookMetadata(title=stem)
 
 
-_BLOCK_TAGS = re.compile(r"<\s*/?\s*(p|div|br|li|h[1-6])\b[^>]*>", re.IGNORECASE)
-_TAGS = re.compile(r"<[^>]+>")
+# Written so that a broken file can't make them search the same text again and again.
+_BLOCK_TAGS = re.compile(r"<\s*(?:/\s*)?(p|div|br|li|h[1-6])\b[^<>]*>", re.IGNORECASE)
+_TAGS = re.compile(r"<[^<>]+>")
 
 
 def html_to_text(value: str | None) -> str | None:

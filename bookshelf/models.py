@@ -62,6 +62,9 @@ class Book(Base):
         UniqueConstraint("user_id", "partial_md5"),
         Index("ix_books_user_recent", "user_id", "created_at", "id"),  # default library order
         Index("ix_books_user_file_updated", "user_id", "file_updated_at"),
+        # Never give a deleted book's id to a new one: KOReader's catalog sync and open reader
+        # pages would take the new book for the old.
+        {"sqlite_autoincrement": True},
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -204,6 +207,8 @@ class WebnovelImport(Base):
     __table_args__ = (
         UniqueConstraint("book_id"),
         Index("ix_webnovel_imports_user", "user_id", "created_at", "id"),
+        # A removed import may still be downloading: its id must not come back for the next one.
+        {"sqlite_autoincrement": True},
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)

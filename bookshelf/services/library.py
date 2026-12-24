@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import logging
-import re
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -128,7 +127,7 @@ def import_book(
         )
         relative = naming.render(storage.naming_pattern, fields, fmt)
         stored_path = storage.store_book(temp_path, root, relative)
-        return _register(
+        book = _register(
             db,
             storage,
             user,
@@ -151,6 +150,8 @@ def import_book(
         raise
     finally:
         temp_path.unlink(missing_ok=True)
+    _add_cover(db, storage, book, metadata.cover)
+    return book
 
 
 def _register(
@@ -186,11 +187,15 @@ def _register(
         filename=filename,
     )
     db.add(book)
-    db.flush()  # assigns book.id for the cover file name
-    if metadata.cover:
-        book.has_cover = covers.save_cover(metadata.cover, storage.cover_path(book.id))
     db.commit()
     return book
+
+
+def _add_cover(db: Session, storage: Storage, book: Book, data: bytes | None) -> None:
+    """Only for a book that is saved: scans delete the covers of books they don't know."""
+    if data and covers.save_cover(data, storage.cover_path(book.id)):
+        book.has_cover = True
+        db.commit()
 
 
 def _set_file(
@@ -352,7 +357,7 @@ def import_from_disk(db: Session, storage: Storage, user: User, path: Path) -> B
         raise DuplicateBookError(existing)
 
     metadata = extract_metadata(path, fmt, path.name)
-    return _register(
+    book = _register(
         db,
         storage,
         user,
@@ -363,20 +368,20 @@ def import_from_disk(db: Session, storage: Storage, user: User, path: Path) -> B
         document_hash=document_hash,
         filename=path.name,
     )
+    _add_cover(db, storage, book, metadata.cover)
+    return book
 
 
 def sync_library(
     db: Session, storage: Storage, user: User, log: Callable[[str], None] | None = None
 ) -> int:
-    """Scan ``user``'s library folder: register new book files in place, move books with
-    legacy random file names to the Author/Series/Title layout, and drop entries whose file is
-    gone."""
+    """Scan ``user``'s library folder: register new book files in place, and drop entries whose
+    file is gone."""
     root = storage.library_root(user.id)
     shared = storage.ingest_dir is not None
     if shared and not root.is_dir():
         return 0  # the shared folder is not mounted: never touch the database then
     root.mkdir(parents=True, exist_ok=True)
-    reorganize_legacy_files(db, storage, user, log=log)
     # Path -> (id, size) of the known books; a different size means a new version was copied
     # over the file. A same-size change is not looked for: that would mean hashing every file.
     known_paths = {
@@ -470,30 +475,6 @@ def _refresh_if_changed(
         db.rollback()
         if log:
             log(f"skipped the new version of {path.name}: {error}")
-
-
-_LEGACY_NAME = re.compile(r"^[0-9a-f]{32}$")
-
-
-def reorganize_legacy_files(
-    db: Session, storage: Storage, user: User, log: Callable[[str], None] | None = None
-) -> int:
-    """Move uploads stored under random names (older versions) to the Author/Series/Title layout."""
-    moved = 0
-    # Legacy files sit directly in the library root, so only path-less entries are candidates.
-    candidates = select(Book).where(Book.user_id == user.id, ~Book.file_path.contains("/"))
-    for book in db.scalars(candidates).all():
-        if not _LEGACY_NAME.match(PurePath(book.file_path).stem):
-            continue
-        final = storage.move_book(book, storage.book_relative_path(book))
-        if final is None:
-            continue  # file missing: prune_missing deals with it
-        book.file_path = final
-        db.commit()
-        moved += 1
-        if log:
-            log(f"renamed #{book.id} to {final}")
-    return moved
 
 
 def prune_missing(

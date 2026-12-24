@@ -397,6 +397,9 @@ def test_throttle_is_per_address_and_resets_on_success() -> None:
     throttle.succeeded("1.1.1.1", "ann")
     assert throttle.retry_after("1.1.1.1", "ann") == 0
 
+    throttle.failed("1.1.1.1", "x" * 1_000_000)
+    assert [len(name) for _, name in throttle._failures] == [64]  # not the whole megabyte
+
 
 def test_webdav_quota(tmp_path: Path) -> None:
     from bookshelf.config import Settings
@@ -652,6 +655,18 @@ def test_a_restarting_lncrawl_is_worth_retrying(
         with pytest.raises(WebnovelError) as raised:
             call()
         assert type(raised.value) is expected
+
+
+def test_a_job_lncrawl_did_not_confirm_is_not_sent_again() -> None:
+    def too_slow(request: httpx.Request) -> httpx.Response:
+        raise httpx.ReadTimeout("timed out", request=request)
+
+    for answer in (too_slow, lambda request: httpx.Response(504)):
+        client = _client(answer)
+        for submit in (client.submit_fetch, client.submit_make_epub, client.submit_fetch_latest):
+            with pytest.raises(WebnovelError) as raised:
+                submit("x")
+            assert not isinstance(raised.value, WebnovelUnavailable)  # polls would try again
 
 
 def test_empty_settings_mean_the_default(monkeypatch: pytest.MonkeyPatch) -> None:

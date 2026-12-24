@@ -18,6 +18,11 @@ WINDOW = 600  # seconds
 _MAX_KEYS = 10_000
 
 
+def _key(address: str, username: str) -> tuple[str, str]:
+    # No account has a longer name; keeping megabytes per failed login would fill the memory.
+    return address, username.strip().casefold()[:64]
+
+
 class LoginThrottle:
     def __init__(self, limit: int = LIMIT, window: float = WINDOW) -> None:
         self.limit = limit
@@ -27,7 +32,7 @@ class LoginThrottle:
 
     def retry_after(self, address: str, username: str) -> int:
         """Seconds until another attempt is allowed; 0 if one is allowed now."""
-        key = (address, username.strip().casefold())
+        key = _key(address, username)
         now = time.monotonic()
         with self._lock:
             failures = self._failures.get(key)
@@ -43,7 +48,7 @@ class LoginThrottle:
             return max(1, int(self.window - (now - failures[0])) + 1)
 
     def failed(self, address: str, username: str) -> None:
-        key = (address, username.strip().casefold())
+        key = _key(address, username)
         with self._lock:
             if len(self._failures) >= _MAX_KEYS and key not in self._failures:
                 self._failures.clear()  # a flood of distinct names: forget rather than grow
@@ -51,4 +56,4 @@ class LoginThrottle:
 
     def succeeded(self, address: str, username: str) -> None:
         with self._lock:
-            self._failures.pop((address, username.strip().casefold()), None)
+            self._failures.pop(_key(address, username), None)

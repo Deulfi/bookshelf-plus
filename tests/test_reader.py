@@ -368,12 +368,17 @@ def test_plugins_are_listed_and_served(admin_client: TestClient, settings: Setti
     plugins = settings.data_dir / "reader" / "plugins"
     plugins.mkdir(parents=True)
     (plugins / "clock.js").write_text("export default {id: 'clock', create() {}}")
+    (plugins / "clock #2.js").write_text("export default {id: 'clock2', create() {}}")
     (plugins / "notes.txt").write_text("not a plugin")
     (settings.data_dir / "secret.js").write_text("nope")
 
     book_id = upload(admin_client, "c.epub", make_chapter_epub()).json()["id"]
     urls = bootstrap(admin_client.get(f"/read/{book_id}").text)["plugins"]
-    assert len(urls) == 1 and urls[0].startswith("/reader/plugins/clock.js?v=")
+    assert [url.split("?v=")[0] for url in urls] == [
+        "/reader/plugins/clock%20%232.js",
+        "/reader/plugins/clock.js",
+    ]
+    assert "clock2" in admin_client.get(urls[0]).text
 
     response = admin_client.get("/reader/plugins/clock.js")
     assert response.status_code == 200

@@ -1,4 +1,4 @@
-"""Per-user library folders (no BOOKSHELF_INGEST_DIR): layout, scanning and legacy files."""
+"""Per-user library folders (no BOOKSHELF_INGEST_DIR): layout and scanning."""
 
 from __future__ import annotations
 
@@ -12,7 +12,6 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 
 from bookshelf.models import Book, User
-from bookshelf.services import library as library_service
 
 from .conftest import ADMIN, make_epub, upload
 
@@ -100,27 +99,6 @@ def test_same_file_in_two_users_folders_is_imported_for_both(admin_client: TestC
         _drop(storage.library_root(_user(admin_client, name).id), "A/Shared.epub", data)
     result = admin_client.app.state.scanner.run_scan()
     assert result.imported == 2
-
-
-def test_legacy_random_names_are_reorganized(admin_client: TestClient) -> None:
-    _wait_for_scanner(admin_client)
-    book_id = upload(admin_client, "a.epub", make_epub()).json()["id"]
-    storage = admin_client.app.state.storage
-    with admin_client.app.state.sessionmaker() as db:
-        book = db.get(Book, book_id)
-        root = storage.library_root(book.user_id)
-        legacy = "0123456789abcdef0123456789abcdef.epub"
-        (root / book.file_path).rename(root / legacy)
-        storage.prune_empty_parents((root / book.file_path).parent, root)
-        book.file_path = legacy
-        db.commit()
-        user = db.get(User, book.user_id)
-        assert library_service.reorganize_legacy_files(db, storage, user) == 1
-        db.refresh(book)
-        assert book.file_path == "Ada Lovelace/Engines/Vol 2 - The Test Book/a.epub"
-        assert (root / book.file_path).is_file()
-        assert not (root / legacy).exists()
-    assert admin_client.get(f"/books/{book_id}/file").status_code == 200
 
 
 def test_scan_prunes_deleted_files(admin_client: TestClient) -> None:

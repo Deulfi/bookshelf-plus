@@ -103,21 +103,25 @@ def run_migrations(engine: Engine) -> None:
     _backup_before_migrating(engine)
     config = Config()
     config.set_main_option("script_location", str(MIGRATIONS_DIR))
-    with foreign_keys_off(engine) as connection, connection.begin():
+    with foreign_keys_off(engine) as connection:
         config.attributes["connection"] = connection
         command.upgrade(config, "head")
         _check_foreign_keys(connection)
+    engine.clear_compiled_cache()  # its statements hold copies of all recreated tables
 
 
 @contextmanager
 def foreign_keys_off(engine: Engine) -> Iterator[Connection]:
-    """A connection without foreign key enforcement, for migrations.
+    """A connection for migrations: no foreign key enforcement, everything in one transaction.
 
     SQLite can't change a table's columns in place, so Alembic's batch mode copies the table and
     runs ``DROP TABLE`` on the old one. With foreign keys on, that drop deletes every row that
     references the table through ``ON DELETE CASCADE``: recreating ``users`` (0008) erased all
     books, progress and reading time. The pragma only works outside a transaction, and the
-    connection gets it back before it returns to the pool."""
+    connection gets it back before it returns to the pool.
+
+    Python's sqlite3 opens a transaction for changed rows only, not for changed tables. Without
+    the BEGIN, a migration that failed halfway could neither be undone nor run again."""
     with engine.connect() as connection:
         connection.exec_driver_sql("PRAGMA foreign_keys=OFF")
         connection.commit()
@@ -126,9 +130,10 @@ def foreign_keys_off(engine: Engine) -> Iterator[Connection]:
         if enforced != 0:
             raise RuntimeError("Could not turn off foreign keys for the migration.")
         try:
-            yield connection
+            with connection.begin():
+                connection.exec_driver_sql("BEGIN")
+                yield connection
         finally:
-            connection.rollback()
             connection.exec_driver_sql("PRAGMA foreign_keys=ON")
             connection.commit()
 
@@ -152,7 +157,8 @@ def _backup_before_migrating(engine: Engine) -> None:
             version = connection.scalar(text("SELECT version_num FROM alembic_version"))
         except DatabaseError:
             return  # a new database: nothing to keep
-        stamp = datetime.now(UTC).strftime("%Y%m%d-%H%M%S")
+        # One a day: a container that fails to start is restarted again and again.
+        stamp = datetime.now(UTC).strftime("%Y%m%d")
         name = f"bookshelf-{version}-{stamp}.db"
         raw = connection.connection.driver_connection
         folder = Path(path).parent

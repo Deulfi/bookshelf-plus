@@ -75,7 +75,7 @@
       </form>
       <form method="post" action="/settings/scan-ignore" class="setting-row">
         <label class="setting-label" for="scan-ignore">Skip names
-          <span class="muted small setting-hint">Files and folders matching these patterns, comma-separated (<code>@eaDir, *.tmp</code>). Names starting with a dot are always skipped{% if scanner.env_ignore_patterns %}, and <code>BOOKSHELF_SCAN_IGNORE</code> adds <code>{{ scanner.env_ignore_patterns|join(', ') }}</code>{% endif %}. Books already imported from them leave the library on the next scan; their files stay.</span>
+          <span class="muted small setting-hint">Files and folders matching these patterns, comma-separated (<code>@eaDir, *.tmp</code>). Names starting with a dot are always skipped{% if scanner.env_ignore_patterns %}, and <code>BOOKSHELF_SCAN_IGNORE</code> adds <code>{{ scanner.env_ignore_patterns|join(', ') }}</code>{% endif %}.</span>
         </label>
         <div class="setting-inline">
           <input class="input setting-control" id="scan-ignore" name="patterns" value="{{ scanner.ignore_patterns|join(', ') }}" placeholder="@eaDir, *.tmp" autocomplete="off" spellcheck="false">

@@ -87,6 +87,17 @@ def test_interval_is_saved_and_validated(app_client):
     assert app.state.scanner.interval_minutes == 60
 
 
+@pytest.mark.parametrize("shared", [False, True])
+def test_a_scan_of_one_folder_does_not_postpone_the_regular_scan(tmp_path: Path, shared: bool):
+    settings = Settings(data_dir=tmp_path / "data", ingest_dir=tmp_path if shared else None)
+    scanner = create_app(settings).state.scanner
+    scanner.run_scan(user_id=1)
+    # A shared folder has only one scan, whoever asks for it.
+    assert (scanner._started_at > 0) == shared
+    scanner.run_scan()
+    assert scanner._started_at > 0
+
+
 def test_settings_page_shows_scan_card_and_button_works(app_client):
     client, _app = app_client
     page = client.get("/settings")

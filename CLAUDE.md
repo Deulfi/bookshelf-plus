@@ -89,8 +89,10 @@ scripts/dev_seed.py  demo data for local development
 - **Schema changes.** Edit `models.py`, then run `alembic revision --autogenerate`, review the
   generated file in `migrations/versions/`, and commit it. Never edit an existing migration.
   Migrations run with foreign keys off (`db.foreign_keys_off`): batch mode recreates tables
-  with `DROP TABLE`, which would otherwise cascade-delete every row that references them. An
-  existing database is copied to `<data dir>/backups/` before it is migrated.
+  with `DROP TABLE`, which would otherwise cascade-delete every row that references them. They run
+  in one transaction, so one that fails is undone. An existing database is copied to
+  `<data dir>/backups/` before it is migrated. Autogenerate doesn't see `sqlite_autoincrement`
+  (books and web novel imports: ids are never reused), and batch mode drops it: pass it as in 0015.
 - **Frontend.** Server-rendered HTML first. Use htmx attributes for partial updates (see the
   library search form and `partials/library.html`) and keep `app.js` for small enhancements only.
   No build step and no frameworks. Use the CSS tokens in `:root`, and check light and dark mode

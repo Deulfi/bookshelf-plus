@@ -3,6 +3,8 @@ file responses."""
 
 from __future__ import annotations
 
+from urllib.parse import quote
+
 from fastapi import HTTPException, Request
 from fastapi.responses import FileResponse, Response
 from sqlalchemy.orm import Session
@@ -41,9 +43,9 @@ def book_file_response(storage: Storage, book: Book, request: Request | None = N
     response = FileResponse(
         path,
         media_type=mime_type(book.format),
-        filename=book.original_filename,
         stat_result=stat_result,
         headers={
+            "Content-Disposition": _attachment(book.original_filename),
             "Cache-Control": "private, no-cache",  # keep a copy, but always revalidate
             "X-Content-Type-Options": "nosniff",  # a .txt book must not load as a script
         },
@@ -56,6 +58,12 @@ def book_file_response(storage: Storage, book: Book, request: Request | None = N
                 status_code=304, headers={"ETag": etag, "Cache-Control": "private, no-cache"}
             )
     return response
+
+
+def _attachment(name: str) -> str:
+    """Browsers use ``filename*``. KOReader only reads ``filename``, and decodes the escapes."""
+    plain = quote(name, safe=" !#$&'()+,;=@[]")
+    return f"attachment; filename=\"{plain}\"; filename*=utf-8''{quote(name, safe='')}"
 
 
 def cover_response(storage: Storage, book: Book) -> FileResponse:

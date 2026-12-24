@@ -363,7 +363,7 @@ def plugin_urls(storage: Storage) -> list[str]:
     if not folder.is_dir():
         return []
     return [
-        f"/reader/plugins/{path.name}?v={int(path.stat().st_mtime)}"
+        f"/reader/plugins/{quote(path.name)}?v={int(path.stat().st_mtime)}"
         for path in sorted(folder.glob("*.js"))
         if path.is_file()
     ]

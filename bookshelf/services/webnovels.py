@@ -17,6 +17,7 @@ from typing import BinaryIO
 from urllib.parse import urlsplit
 
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from ..db import utcnow
@@ -28,11 +29,11 @@ from .lncrawl import (
     JobStatus,
     WebnovelClient,
     WebnovelError,
-    WebnovelNoAnswer,
     WebnovelUnavailable,
 )
 
 MAX_URL_LENGTH = 500  # the URL is stored as the title until lncrawl reports the real one
+_ALREADY_LINKED = "This book is already linked to a web source."
 Later = Callable[..., None]  # later(function, *args)
 
 # A web novel runs through its lncrawl jobs entirely in that server; Bookshelf tracks one
@@ -58,8 +59,12 @@ def _clean_url(url: str | None) -> str:
     text = (url or "").strip()
     if not text:
         raise WebnovelError("Enter a novel URL.")
-    parts = urlsplit(text)
-    if parts.scheme not in ("http", "https") or not parts.netloc:
+    try:
+        parts = urlsplit(text)
+        usable = parts.scheme in ("http", "https") and parts.netloc
+    except ValueError:  # "http://[abc"
+        usable = False
+    if not usable:
         raise WebnovelError("Enter a web address starting with http:// or https://.")
     if len(text) > MAX_URL_LENGTH:
         raise WebnovelError("That web address is too long.")
@@ -121,6 +126,7 @@ class WebnovelImports:
     def start(self, db: Session, user: User, url: str) -> WebnovelImport:
         """Submit a crawl for ``url`` and create the tracking row (state=running, stage=fetch)."""
         url = _clean_url(url)
+        db.commit()  # frees the connection: lncrawl can take a minute to answer
         job_id = self._client_or_error().submit_fetch(url)
         record = WebnovelImport(
             user_id=user.id,
@@ -145,8 +151,9 @@ class WebnovelImports:
         # from a link that never worked (failed/canceled, no novel id) is just noise: drop it, so
         # the user can try again.
         if existing is not None and (existing.state == "running" or existing.novel_id):
-            raise WebnovelError("This book is already linked to a web source.")
-        # Before any change: a write would lock the database for as long as lncrawl takes.
+            raise WebnovelError(_ALREADY_LINKED)
+        # Before any change, and with the connection free: lncrawl can take a minute to answer.
+        db.commit()
         job_id = self._client_or_error().submit_fetch(url, full=False)
         if existing is not None:
             db.delete(existing)
@@ -162,7 +169,12 @@ class WebnovelImports:
         )
         _log(record, "Linking to the web source.")
         db.add(record)
-        db.commit()
+        try:
+            db.commit()
+        except IntegrityError as exc:  # linked twice at once, and the other request was faster
+            db.rollback()
+            self._cancel_job(job_id)
+            raise WebnovelError(_ALREADY_LINKED) from exc
         return record
 
     def refresh(self, db: Session, record: WebnovelImport, later: Later) -> WebnovelImport:
@@ -237,19 +249,21 @@ class WebnovelImports:
             return record
         # One step at a time per import: the card polls every few seconds and a download can take
         # longer, so a second poll (or tab) would otherwise repeat the step.
+        import_id = record.id  # can't be read any more after a database error
         with self._lock:
-            if record.id in self._advancing:
+            if import_id in self._advancing:
                 return record
-            self._advancing.add(record.id)
+            self._advancing.add(import_id)
         try:
             # Another request may have moved it on between loading the record and getting here.
-            current = db.get(WebnovelImport, record.id, populate_existing=True)
+            current = db.get(WebnovelImport, import_id, populate_existing=True)
             if current is None or current.state != "running":
                 return record
+            db.commit()  # frees the connection: lncrawl can take a minute to answer
             return self._advance(db, record)
         finally:
             with self._lock:
-                self._advancing.discard(record.id)
+                self._advancing.discard(import_id)
 
     def _advance(self, db: Session, record: WebnovelImport) -> WebnovelImport:
         client = self.client
@@ -261,6 +275,9 @@ class WebnovelImports:
                 _submit(db, record, client)
                 return record
             job = client.job(record.job_id)
+            if not _still_running(db, record):
+                return record
+            db.commit()  # as in ``advance``: the next step may ask lncrawl again
             if not job.done:
                 record.message = _running_message(record, job)
                 db.commit()
@@ -313,6 +330,8 @@ class WebnovelImports:
         temp = self._storage.new_temp_path()
         try:
             client.download_epub(artifact, temp)
+            if not _still_running(db, record):
+                return
             with temp.open("rb") as handle:
                 if record.book_id is None:
                     self._create_book(db, record, artifact.file_name, handle)
@@ -334,7 +353,10 @@ class WebnovelImports:
                 db, self._storage, user, filename, handle, max_bytes=self._max_bytes
             )
         except library.DuplicateBookError as exc:
-            record.book_id = exc.book.id
+            if for_book(db, user, exc.book.id) is None:
+                record.book_id = exc.book.id
+            else:  # added twice: the other import keeps the book up to date
+                record.novel_id = None
             record.title = exc.book.title
             _finish(db, record, "This novel is already in your library.")
             return
@@ -389,19 +411,22 @@ def _still_running(db: Session, record: WebnovelImport) -> bool:
 
 def _submit(db: Session, record: WebnovelImport, client: WebnovelClient) -> None:
     """Send a queued import (``refresh``, ``retry``) to lncrawl."""
-    try:
-        if record.novel_id:
-            job_id = client.submit_fetch_latest(record.novel_id)
-        else:
-            job_id = client.submit_fetch(record.source_url, full=record.stage != "link")
-    except WebnovelNoAnswer as exc:
-        # lncrawl may have taken the job: sending it again with every poll would pile them up.
-        raise WebnovelError(str(exc)) from exc
+    if record.novel_id:
+        job_id = client.submit_fetch_latest(record.novel_id)
+    else:
+        job_id = client.submit_fetch(record.source_url, full=record.stage != "link")
+    if _follow(db, record, client, job_id):
+        db.commit()
+
+
+def _follow(db: Session, record: WebnovelImport, client: WebnovelClient, job_id: str) -> bool:
+    """Make a job just submitted the import's current one. If the import was canceled or removed
+    meanwhile, the job is canceled as well (False)."""
     if not _still_running(db, record):
         client.cancel_job(job_id)
-        return
+        return False
     record.job_id = job_id
-    db.commit()
+    return True
 
 
 def _after_fetch(db: Session, record: WebnovelImport, client: WebnovelClient, job: Job) -> None:
@@ -410,7 +435,8 @@ def _after_fetch(db: Session, record: WebnovelImport, client: WebnovelClient, jo
         _fail(db, record, "The crawl finished without a novel id.")
         return
     record.novel_id = novel_id
-    record.job_id = client.submit_make_epub(novel_id)
+    if not _follow(db, record, client, client.submit_make_epub(novel_id)):
+        return
     record.stage = "render"
     _log(record, "Crawl finished; building the EPUB.")
     db.commit()
@@ -422,7 +448,8 @@ def _after_link(db: Session, record: WebnovelImport, client: WebnovelClient, job
         _fail(db, record, "The source was read without a novel id.")
         return
     record.novel_id = novel_id
-    record.job_id = client.submit_fetch_latest(novel_id)
+    if not _follow(db, record, client, client.submit_fetch_latest(novel_id)):
+        return
     record.stage = "update"
     _log(record, "Found the novel; fetching the chapters lncrawl doesn't have yet.")
     db.commit()

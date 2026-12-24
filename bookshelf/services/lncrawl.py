@@ -216,24 +216,28 @@ class WebnovelClient:
 
     # -- submitting jobs ----------------------------------------------------------------------
 
+    def _create_job(self, kind: str, payload: dict[str, Any]) -> str:
+        """Submit a job and return its id. No answer in time is final here, not worth a retry:
+        lncrawl may have taken the job, and sending it again with every poll would pile them up."""
+        try:
+            job = self._json("POST", f"/api/job/create/{kind}", payload)
+        except WebnovelNoAnswer as exc:
+            raise WebnovelError(str(exc)) from exc
+        return str(_field(job, "id"))
+
     def submit_fetch(self, url: str, *, full: bool = True) -> str:
         """Start crawling a novel: with ``full``, its chapters too; without, only its details
         and chapter list (quick). Returns the job id to poll."""
-        job = self._json("POST", "/api/job/create/fetch-novels", {"urls": [url], "full": full})
-        return str(_field(job, "id"))
+        return self._create_job("fetch-novels", {"urls": [url], "full": full})
 
     def submit_make_epub(self, novel_id: str) -> str:
         """Start rendering a crawled novel to EPUB. Returns the job id to poll."""
-        payload = {"novel_id": novel_id, "formats": ["epub"]}
-        job = self._json("POST", "/api/job/create/make-artifacts", payload)
-        return str(_field(job, "id"))
+        return self._create_job("make-artifacts", {"novel_id": novel_id, "formats": ["epub"]})
 
     def submit_fetch_latest(self, novel_id: str) -> str:
         """Refresh metadata, download every chapter lncrawl has no text for yet and render a
         fresh EPUB, in one job (the refresh button, and the second step of linking a book)."""
-        payload = {"novel_id": novel_id}
-        job = self._json("POST", "/api/job/create/fetch-latest", payload)
-        return str(_field(job, "id"))
+        return self._create_job("fetch-latest", {"novel_id": novel_id})
 
     # -- polling ------------------------------------------------------------------------------
 
