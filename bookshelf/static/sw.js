@@ -49,6 +49,9 @@ self.addEventListener("fetch", (event) => {
   const path = url.pathname;
   if (request.method === "POST" && path === "/logout") event.waitUntil(forgetBooks());
   if (request.method !== "GET") return;
+  // "Connect to library" (offline.html): only the browser can show why the server is out of reach,
+  // such as a certificate it doesn't trust, and only for a page load it makes itself.
+  if (url.searchParams.has("direct")) return;
 
   if (path.startsWith("/static/")) {
     if (url.searchParams.has("v")) event.respondWith(staticFile(request));

@@ -520,3 +520,18 @@ def test_other_books_open(site: httpx.Client, page: Page, filename: str, data: b
     for chapter in ("Chapter 1", "Chapter 2"):
         eventually(lambda: first_line(page), chapter)
         page.keyboard.press("PageDown")
+
+
+def test_connecting_to_the_library_skips_the_service_worker(
+    site: httpx.Client, chrome: Browser
+) -> None:
+    """Only a page load of its own makes the browser say why it can't reach the server."""
+    page = chrome.new_page(base_url=str(site.base_url))
+    page.goto("/offline")
+    page.wait_for_function("navigator.serviceWorker.controller")
+    assert page.goto("/offline").from_service_worker
+    with page.expect_navigation() as navigation:
+        page.get_by_role("link", name="Connect to library").click()
+    page.close()
+    assert navigation.value.ok
+    assert not navigation.value.from_service_worker
