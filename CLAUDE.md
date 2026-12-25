@@ -29,7 +29,8 @@ bookshelf/
   positions.py       the one parser of sync positions (also SQLite's spine_index())
   models.py          User, AuthSession, Book, ReadingProgress, ReaderProfile, WebReadingTime,
                      ReadingSession (web reader and Readest sittings for the book page's
-                     session log), PageStatEvent (Readest page views, kept for dedupe)
+                     session log), PageStatEvent and ReadingReport (Readest's page views and
+                     the web reader's reports, kept for dedupe)
   deps.py            FastAPI dependencies + Annotated aliases (DB, CurrentUser, AdminUser, ...);
                      optional_user() is the one place that applies BOOKSHELF_AUTH (password,
                      none, header) for web pages; device clients always use passwords
@@ -107,8 +108,10 @@ scripts/dev_seed.py  demo data for local development
   when the server is unreachable or, for a saved book, slow; `/offline/read` is the reader page
   without a book. The book opens at the place known on the device, and nothing is sent until the
   server has said whether another device read on (`Sync.late`). Reading the server missed waits in
-  `js/reader/unsynced.js` and is posted with its own time. Re-sent items must not count twice
-  (`services/reading.py`), and no books may stay cached after `/logout`.
+  `js/reader/unsynced.js` and is posted with its own time. So does every report until the server has
+  answered it: a page that is being closed never learns whether it arrived. Re-sent items must not
+  count twice, so the server remembers their keys (`ReadingReport`, `services/reading.py`). No books
+  may stay cached after `/logout`.
 - **Browser storage.** A user's places, unsaved preferences and unsent reading are only accessed
   through `js/reader/unsynced.js`, keyed by user: people share browsers.
 - **Forms.** Return status 422 and re-render the page with an `error` when validation fails.

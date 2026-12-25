@@ -101,7 +101,45 @@ test('a place is reported once, after that only the time spent there', async t =
     position.resume()
     now += 3000
     await position.leave()
-    assert.deepEqual(outbox().map(e => [e.item.seconds, e.item.time_only]), [[3, false]])
+    // The first may have arrived all the same, so it stays as it was sent.
+    assert.deepEqual(outbox().map(e => [e.item.seconds, e.item.time_only]), [[0, false], [3, true]])
+})
+
+test('a report nobody saw the answer to is sent again, with the same key', async t => {
+    t.mock.method(Date, 'now', () => 1_800_000_000_000)
+    onRequest = () => new Promise(() => {}) // the page is closed before the answer comes
+    const position = open(1)
+    position.update(place(4))
+    position.leave()
+    assert.deepEqual(outbox().map(e => e.item.progress), [place(4).xpointer])
+    onRequest = null
+    await otherTab.send({ force: true })
+    const [direct, late] = requests
+    assert.equal(direct.method, 'PUT')
+    assert.ok(direct.data.key)
+    assert.deepEqual(late.data.items.map(i => [i.key, i.progress]), [[direct.data.key, place(4).xpointer]])
+    assert.equal(late.data.now, 1_800_000_000)
+    assert.deepEqual(outbox(), [])
+    assert.equal(position.local().synced, true)
+})
+
+test('what is read before the answer comes is sent in order', async () => {
+    let answer
+    onRequest = () => {
+        onRequest = null
+        return new Promise(resolve => { answer = resolve })
+    }
+    const position = open(1)
+    position.update(place(4))
+    const first = position.flush()
+    position.update(place(5))
+    await position.flush()
+    assert.deepEqual(requests.map(r => r.method), ['PUT', 'POST'])
+    assert.deepEqual(requests[1].data.items.map(i => i.progress), [place(4).xpointer, place(5).xpointer])
+    assert.equal(requests[1].data.items[0].key, requests[0].data.key)
+    answer()
+    await first
+    assert.deepEqual(outbox(), [])
 })
 
 test('a tab does not add to an entry that another tab is sending', async () => {

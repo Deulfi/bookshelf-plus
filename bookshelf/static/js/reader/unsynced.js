@@ -78,6 +78,8 @@ function load() {
 
 const store = entries => (entries.length ? write(OUTBOX, entries) : remove(OUTBOX))
 
+const newKey = () => `${Date.now()}-${Math.random().toString(36).slice(2)}`
+
 /** Tell the server about a stretch of reading: right away, or if that isn't possible, later with
  *  the time it happened. `item` is what /api/offline/reading takes, `time` the time of the local
  *  position it ended at. False if it could be neither sent nor kept. */
@@ -88,20 +90,26 @@ export async function report({ user, url, offline, item, time }) {
         await send()
         return kept
     }
+    // A page that is being closed never sees the answer, and with a service worker the browser may
+    // drop the request. So the report stays in the outbox until the server has answered. It may be
+    // sent twice then: the server counts a key once.
+    const key = newKey()
+    const kept = store([...load(), { key, user, item, time, sent: true }])
     try {
         const { progress, fraction, seconds, device, device_id, time_only } = item
         const res = await fetch(url, {
             method: 'PUT',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ progress, fraction, seconds, device, device_id, time_only }),
+            body: JSON.stringify({ progress, fraction, seconds, device, device_id, time_only, key }),
             keepalive: true,
             signal: AbortSignal.timeout(REPORT_TIMEOUT),
         })
         if (!res.ok) throw new Error(res.statusText)
+        store(load().filter(entry => entry.key !== key))
         markSynced(user, item.document, time)
         return true
     } catch {
-        return add(user, item, time)
+        return kept
     }
 }
 
@@ -124,7 +132,7 @@ function add(user, item, time) {
         last.time = time
         return store(entries)
     }
-    const key = `${Date.now()}-${Math.random().toString(36).slice(2)}`
+    const key = newKey()
     if (!store([...entries, { key, user, item, time }])) return false
     open = key
     return true
@@ -147,7 +155,11 @@ export async function send({ force = false } = {}) {
                 const res = await fetch('/api/offline/reading', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ user_id: user, items: batch.map(entry => entry.item) }),
+                    body: JSON.stringify({
+                        user_id: user,
+                        now: Date.now() / 1000,
+                        items: batch.map(({ item, key }) => ({ ...item, key })),
+                    }),
                     signal: AbortSignal.timeout(TIMEOUT),
                 })
                 if (res.status === 409) break // someone else is signed in: keep it for its reader

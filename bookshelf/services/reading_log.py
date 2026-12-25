@@ -1,9 +1,10 @@
 """The reading log: time and sittings reported by the web reader and Readest.
 
-The only module that touches its three tables: ``WebReadingTime`` (seconds per book and hour, for
-the totals), ``ReadingSession`` (sittings, for the book page) and ``PageStatEvent`` (Readest's page
-views, kept to recognize re-sent ones). Everything is keyed by user and document (the book's
-partial MD5). ``reading_stats`` merges it with KOReader's own statistics (``koreader_stats``).
+The only module that touches its four tables: ``WebReadingTime`` (seconds per book and hour, for
+the totals), ``ReadingSession`` (sittings, for the book page), and ``PageStatEvent`` (Readest's page
+views) and ``ReadingReport`` (the web reader's reports), kept to recognize re-sent ones. Except for
+the reports, everything is keyed by user and document (the book's partial MD5). ``reading_stats``
+merges it with KOReader's own statistics (``koreader_stats``).
 """
 
 from __future__ import annotations
@@ -17,10 +18,11 @@ from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.orm import Session
 
 from ..db import IN_CHUNK
-from ..models import Book, PageStatEvent, ReadingSession, WebReadingTime
+from ..models import Book, PageStatEvent, ReadingReport, ReadingSession, WebReadingTime
 
 MAX_SECONDS = 3600  # most reading time accepted from one report
 SESSION_GAP = 600  # a pause longer than this (seconds) starts a new reading session
+REPORTS_KEPT = 90 * 86400  # seconds; a browser rarely stays away longer with an unanswered report
 
 
 # --- Writing -----------------------------------------------------------------------------------
@@ -48,6 +50,16 @@ def _add_to_hour(
             },
         )
     )
+
+
+def is_new_report(db: Session, user_id: int, key: str) -> bool:
+    """Remember a report of the web reader. False if it was counted before: the browser re-sends
+    what it got no answer for. Saved with the caller's commit; nobody else can write until then,
+    so a report that arrives twice at the same moment is new only once."""
+    now = int(time.time())
+    db.execute(delete(ReadingReport).where(ReadingReport.received_at < now - REPORTS_KEPT))
+    new = insert(ReadingReport).values(user_id=user_id, key=key, received_at=now)
+    return db.scalar(new.on_conflict_do_nothing().returning(ReadingReport.key)) is not None
 
 
 def add_time(

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import secrets
+import time
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Body, HTTPException, Query, Request
@@ -158,22 +159,29 @@ class LateReadingBody(BaseModel):
     device: str = "Web reader"
     device_id: str = ""
     time_only: bool = False
+    key: str = Field(default="", max_length=64)
 
 
 class OfflineReadingBody(BaseModel):
     user_id: int
     items: list[LateReadingBody] = Field(max_length=200)
+    # Unix seconds by the device's clock when it sent this: a wrong clock must not decide which
+    # device read last.
+    now: float | None = Field(default=None, allow_inf_nan=False)
 
 
 @router.post("/api/offline/reading")
 def offline_reading(
     body: OfflineReadingBody, db: DB, user: CurrentUser, storage: AppStorage
 ) -> JSONResponse:
-    """Reading done while the server was out of reach, oldest first."""
+    """Reading the server may not know about, oldest first."""
     if body.user_id != user.id:  # someone else signed in on the device since
         return JSONResponse({"error": "Read by another user."}, status_code=409)
+    behind = 0 if body.now is None else time.time() - body.now
     added = [
-        reading.add_late_reading(db, storage, user, reading.LateReading(**item.model_dump()))
+        reading.add_late_reading(
+            db, storage, user, reading.LateReading(**item.model_dump()), behind
+        )
         for item in body.items
     ]
     return JSONResponse({"added": sum(added)})
@@ -193,6 +201,7 @@ class PositionBody(BaseModel):
     # Active reading time since the last successful update, for the reading statistics.
     seconds: float = Field(default=0, allow_inf_nan=False)
     time_only: bool = False  # the position was reported before, see reading.add_reading
+    key: str = Field(default="", max_length=64)  # see reading.LateReading
 
 
 def _position(record: ReadingProgress | None) -> dict[str, Any]:
@@ -230,6 +239,7 @@ def put_position(body: PositionBody, db: DB, user: CurrentUser, book_id: int) ->
         device=body.device.strip() or "Web reader",
         device_id=body.device_id.strip(),
         time_only=body.time_only,
+        key=body.key,
     )
     return JSONResponse(_position(record))
 

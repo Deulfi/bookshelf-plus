@@ -11,7 +11,7 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import event, select
 
-from bookshelf.models import ReadingSession, WebReadingTime
+from bookshelf.models import ReadingReport, ReadingSession, WebReadingTime
 from bookshelf.services import reading_log
 
 from .conftest import make_epub, upload
@@ -39,8 +39,9 @@ def _item(book: dict, ended: int, **values) -> dict:
     }
 
 
-def _send(client: TestClient, book: dict, *items: dict):
-    return client.post("/api/offline/reading", json={"user_id": book["user"], "items": items})
+def _send(client: TestClient, book: dict, *items: dict, **body):
+    data = {"user_id": book["user"], "items": items, **body}
+    return client.post("/api/offline/reading", json=data)
 
 
 def _rows(client: TestClient, model) -> list:
@@ -133,6 +134,82 @@ def test_time_alone_does_not_replace_a_newer_position(admin_client: TestClient) 
     assert admin_client.get(book["positionUrl"]).json()["percentage"] == 0.8
     [session] = _rows(admin_client, ReadingSession)
     assert (session.seconds, session.start_fraction, session.end_fraction) == (90, 0.4, 0.4)
+
+
+CLOCKS = pytest.mark.parametrize("clock", [-3600, 0, 3600])  # seconds the device is ahead
+
+
+@CLOCKS
+def test_a_report_without_an_answer_counts_once(admin_client: TestClient, clock: int) -> None:
+    """A page that was closed doesn't know whether its report arrived: the next one sends it too."""
+    book = _setup(admin_client)
+    with admin_client.app.state.sessionmaker() as db:
+        db.add(ReadingReport(user_id=book["user"], key="long ago", received_at=1))
+        db.commit()
+    device_time = int(time.time()) + clock
+    item = _item(book, device_time, key="k1")
+    assert admin_client.put(book["positionUrl"], json=item).status_code == 200
+    assert admin_client.get(book["positionUrl"]).json()["percentage"] == 0.4
+    admin_client.post(f"/books/{book['id']}/progress/delete")
+    for _ in range(2):
+        assert _send(admin_client, book, item, now=device_time).json() == {"added": 1}
+    assert admin_client.get(book["positionUrl"]).json()["progress"] is None  # still reset
+    assert [session.seconds for session in _rows(admin_client, ReadingSession)] == [300]
+    assert sum(row.seconds for row in _rows(admin_client, WebReadingTime)) == 300
+    assert [report.key for report in _rows(admin_client, ReadingReport)] == ["k1"]
+
+
+def test_a_report_that_arrives_after_its_copy_is_skipped(admin_client: TestClient) -> None:
+    book = _setup(admin_client)
+    now = int(time.time())
+    items = [_item(book, now, key="k1"), _item(book, now, key="k2", fraction=0.5)]
+    _send(admin_client, book, *items, now=now)
+    assert admin_client.put(book["positionUrl"], json=items[0]).status_code == 200
+    assert admin_client.get(book["positionUrl"]).json()["percentage"] == 0.5
+    assert [session.seconds for session in _rows(admin_client, ReadingSession)] == [600]
+
+
+def test_a_report_and_its_copy_at_the_same_moment_count_once(
+    admin_client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The book's page is loading while the reader's last report is still on its way."""
+    book = _setup(admin_client)
+    is_new_report, both = reading_log.is_new_report, threading.Barrier(2, timeout=5)
+
+    def ask_together(*args) -> bool:
+        both.wait()
+        return is_new_report(*args)
+
+    monkeypatch.setattr(reading_log, "is_new_report", ask_together)
+    item = _item(book, int(time.time()), key="k1")
+    with ThreadPoolExecutor(2) as pool:
+        direct = pool.submit(admin_client.put, book["positionUrl"], json=item)
+        late = pool.submit(_send, admin_client, book, item)
+        assert (direct.result().status_code, late.result().status_code) == (200, 200)
+    assert [session.seconds for session in _rows(admin_client, ReadingSession)] == [300]
+    assert sum(row.seconds for row in _rows(admin_client, WebReadingTime)) == 300
+
+
+@CLOCKS
+def test_a_lost_report_becomes_the_position_unless_another_device_read_on(
+    admin_client: TestClient, clock: int
+) -> None:
+    book = _setup(admin_client)
+    now = int(time.time())
+
+    def percentage_after_lost(ended: int, **values) -> float:
+        item = _item(book, ended + clock, **values)
+        assert _send(admin_client, book, item, now=now + clock).json() == {"added": 1}
+        return admin_client.get(book["positionUrl"]).json()["percentage"]
+
+    kobo = _item(book, now - 600, key="k1", fraction=0.2, device_id="kobo")
+    _send(admin_client, book, kobo, now=now)
+    assert percentage_after_lost(now - 300, key="k2", fraction=0.3) == 0.3
+    # The report before it was saved after this one was made: the server was slow.
+    admin_client.put(book["positionUrl"], json=_item(book, now, key="k3", fraction=0.4))
+    assert percentage_after_lost(now - 5, key="k4", fraction=0.5) == 0.5
+    admin_client.put(book["positionUrl"], json={**kobo, "key": "k5", "fraction": 0.6})
+    assert percentage_after_lost(now - 60, key="k6", fraction=0.7) == 0.6
 
 
 def test_late_reading_of_a_replaced_or_different_book(admin_client: TestClient) -> None:
