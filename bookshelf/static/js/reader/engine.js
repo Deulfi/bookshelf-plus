@@ -1,6 +1,7 @@
 // The only module that talks to foliate-js. Everything else uses this small interface, so a
 // different renderer (e.g. a continuous multi-chapter scroller) can replace it later.
-import '../foliate/view.js'
+import { makeBook } from '../foliate/view.js'
+import { PICTURE_HEIGHT, VERTICAL_MARGIN } from './style.js'
 import { isXPointer, parseXPointer, resolveXPointer, toXPointer } from './xpointer.js'
 
 const EDGE = 2 // px from a section edge that counts as "at the edge"
@@ -37,13 +38,17 @@ function blockScripts(data, type) {
 
 const PAGE_TYPES = ['application/xhtml+xml', 'text/html', 'image/svg+xml']
 
+/** What a book calls 100vw is the window. Its frame is as wide as all pages of the chapter, and
+ *  something that wide would make it grow further. */
+const viewportToPx = css => css.replace(/(\d*\.?\d+)v([wh])/gi, (_, share, side) =>
+    `${share / 100 * (/w/i.test(side) ? innerWidth : innerHeight)}px`)
+
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
 const nextFrame = () => new Promise(resolve => requestAnimationFrame(resolve))
 
-/** A collapsed range at the end of a block's text. XPointers name blocks, but a range on the
- *  element itself loses its offset in foliate's CFI.fromRange (the CFI becomes the block's
- *  start), and foliate would then count a chapter anchor inside the block (a heading's
- *  <span id>) as not reached yet. See ../foliate/VENDORED.md ("Known quirks"). */
+/** A collapsed range at the end of a block's text. XPointers name blocks, and at the start of one
+ *  foliate counts a chapter anchor inside it (a heading's <span id>) as not reached yet. The end
+ *  of the element itself can become its start in a CFI: ../foliate/VENDORED.md, "Known quirks". */
 function blockEnd(doc, found) {
     if (found instanceof Range) return found
     const range = doc.createRange()
@@ -72,12 +77,28 @@ function textFraction(doc, found) {
     return total > 0 ? before / total : 0
 }
 
+/** foliate makes pictures fit the page by a max-height in their own style, which no style sheet can
+ *  change. In scroll mode a picture may be higher than the screen (a long strip, say). */
+function limitPictures(doc, isScrolled) {
+    const { prototype } = doc.defaultView.CSSStyleDeclaration // the frame's own
+    const { setProperty } = prototype
+    prototype.setProperty = function (name, value, priority) {
+        if (name === 'max-height' && value.endsWith('px') && this !== doc.body.style) {
+            if (isScrolled()) return
+            value = `min(${value}, ${PICTURE_HEIGHT})`
+        }
+        setProperty.call(this, name, value, priority)
+    }
+}
+
 export class Engine extends EventTarget {
     view
     location = null
+    vertical = false // the writing mode of the newest chapter
     #xpointers
     #tocCache = null // see #tocSections
     #matchToken = 0 // the newest goToMatch; older ones stop adjusting
+    #page = { page: 1, pages: 1 } // in page mode, see #count
 
     /** xpointers: also report positions as KOReader XPointers (EPUB only). */
     constructor(view, { xpointers = false } = {}) {
@@ -104,12 +125,32 @@ export class Engine extends EventTarget {
 
     /** Open a book (a File; its extension tells foliate the format). */
     async open(source) {
-        await this.view.open(source)
-        // before any page is loaded (sections load on demand): see blockScripts
-        this.book?.transformTarget?.addEventListener('data', ({ detail }) => {
-            if (!PAGE_TYPES.includes(detail.type)) return
-            detail.data = Promise.resolve(detail.data).then(data => blockScripts(data, detail.type))
+        const book = await makeBook(source)
+        const isFixed = book.rendition?.layout === 'pre-paginated'
+        // before any page is loaded (sections load on demand)
+        book.transformTarget?.addEventListener('load', ({ detail }) => {
+            if (detail.isScript) detail.allow = false
         })
+        book.transformTarget?.addEventListener('data', ({ detail }) => {
+            const { type } = detail
+            if (PAGE_TYPES.includes(type))
+                detail.data = Promise.resolve(detail.data).then(data => blockScripts(data, type))
+            else if (type === 'text/css' && !isFixed)
+                detail.data = Promise.resolve(detail.data).then(viewportToPx)
+        })
+        for (const section of book.sections) {
+            // foliate would parse this text as HTML, which adds and moves elements (a <tbody>, a list
+            // in a paragraph). KOReader finds a position by its path of elements, so the frames
+            // load the XHTML page itself.
+            delete section.loadContent
+            // "center" gives a chapter whole pages. The next one would start in the empty column
+            // beside its end otherwise. (bookCSS keeps a chapter of one column on the left.)
+            if (!isFixed) section.pageSpread = 'center'
+        }
+        await this.view.open(book)
+        // capture: before the view works out the place in the book from it
+        this.renderer.addEventListener('relocate', e => this.#count(e.detail), { capture: true })
+        if (!this.view.isFixedLayout) this.#followFinger(this.renderer)
         this.view.addEventListener('relocate', e => this.#relocated(e.detail))
         // To remove search marks, foliate looks up the place of every match in the book again:
         // seconds for thousands of them. Only the open chapter has marks.
@@ -119,8 +160,26 @@ export class Engine extends EventTarget {
         // a link in the book (a footnote, a cross reference) is a jump too
         this.view.addEventListener('link', () => this.#jump())
         // forwarded so listeners can attach to each newly loaded section document
-        this.view.addEventListener('load', e => this.dispatchEvent(
-            new CustomEvent('load', { detail: e.detail })))
+        this.view.addEventListener('load', e => {
+            if (!this.view.isFixedLayout) {
+                const { doc } = e.detail
+                const { writingMode } = doc.defaultView.getComputedStyle(doc.body)
+                this.vertical = writingMode.startsWith('vertical')
+                this.#followFinger(doc)
+                limitPictures(doc, () => this.scrolled)
+            }
+            this.dispatchEvent(new CustomEvent('load', { detail: e.detail }))
+        })
+    }
+
+    /** A page moves with the finger, then jumps to its place like any other page turn. foliate
+     *  has only both or neither: `animated` makes every page turn slide. */
+    #followFinger(target) {
+        target.addEventListener('touchstart', () => {
+            if (!this.scrolled) this.renderer.setAttribute('animated', '')
+        }, { passive: true })
+        for (const type of ['touchend', 'touchcancel'])
+            target.addEventListener(type, () => this.renderer.removeAttribute('animated'))
     }
 
     /** Open at a saved position: a CFI, a KOReader XPointer or { fraction }. */
@@ -150,11 +209,10 @@ export class Engine extends EventTarget {
     /** Show a search match: like goToPosition, but in scroll mode the match ends up about a
      *  third down the screen instead of on the first line, so the text around it is visible.
      *
-     *  foliate keeps the match as its scroll anchor and scrolls back to it whenever the
-     *  section is laid out again (fonts loading, ResizeObserver), and it ignores the first
-     *  scroll after a jump. So: wait for the layout to settle, move the match down, then
-     *  make one more (1px) scroll that foliate does count, which anchors it to what is now
-     *  on screen. See ../foliate/VENDORED.md ("Known quirks"). */
+     *  foliate scrolls back to the match whenever the section is laid out again (fonts loading, a
+     *  phone's keyboard closing), until it has seen another scroll come to rest. So: wait for the
+     *  layout to settle, move the match down, and do that again after the rest, in case the
+     *  layout changed in between. See ../foliate/VENDORED.md ("Known quirks"). */
     async goToMatch(cfi, { jump = true } = {}) {
         const token = ++this.#matchToken
         await this.goToPosition(cfi, { jump })
@@ -168,8 +226,7 @@ export class Engine extends EventTarget {
         if (Math.abs(target - r.containerPosition) < 2) return
         r.containerPosition = target
         await wait(SCROLL_DEBOUNCE)
-        if (token !== this.#matchToken) return
-        r.containerPosition = target + 1
+        if (token === this.#matchToken) r.containerPosition = target
     }
 
     #xpointerTarget(position) {
@@ -214,7 +271,7 @@ export class Engine extends EventTarget {
         return this.#sectionLabel(index)
     }
 
-    /** The table of contents as a flat list of [section, label, href], built on first use. */
+    /** The table of contents as a flat list of [section, label, href, item], built on first use. */
     get #tocSections() {
         if (this.#tocCache) return this.#tocCache
         const list = []
@@ -226,7 +283,8 @@ export class Engine extends EventTarget {
                 } catch {
                     // a broken href: skip the entry
                 }
-                if (section !== null && section >= 0) list.push([section, item.label?.trim(), item.href])
+                if (section !== null && section >= 0)
+                    list.push([section, item.label?.trim(), item.href, item])
                 walk(item.subitems)
             }
         }
@@ -287,9 +345,14 @@ export class Engine extends EventTarget {
         this.view.clearSearch?.()
     }
 
+    /** null removes an attribute. Comics take none: they stay page by page in scroll mode. */
     setAttributes(attributes) {
-        for (const [name, value] of Object.entries(attributes))
-            if (this.renderer.getAttribute(name) !== value) this.renderer.setAttribute(name, value)
+        if (this.view.isFixedLayout) return
+        for (const [name, value] of Object.entries(attributes)) {
+            if (this.renderer.getAttribute(name) === value) continue
+            if (value === null) this.renderer.removeAttribute(name)
+            else this.renderer.setAttribute(name, value)
+        }
     }
 
     setStyles(css) {
@@ -319,10 +382,8 @@ export class Engine extends EventTarget {
                 const page = Math.min(pages, Math.floor(r.start / r.size + 0.05) + 1)
                 return { sectionFraction: fraction, page, pages }
             }
-            if (r.pages === undefined) // fixed layout (comics): every section is one page
-                return { sectionFraction: 1, page: r.index + 1, pages: this.book.sections.length }
-            const pages = Math.max(1, r.pages - 2) // the paginator adds a blank page at each end
-            const page = Math.min(pages, Math.max(1, r.page))
+            const { page, pages } = this.#page
+            if (this.view.isFixedLayout) return { sectionFraction: 1, page, pages }
             return { sectionFraction: pages > 1 ? (page - 1) / (pages - 1) : 1, page, pages }
         } catch {
             return { sectionFraction: 0, page: 1, pages: 1 } // no section rendered yet
@@ -377,6 +438,41 @@ export class Engine extends EventTarget {
         return this.view.goToFraction(fraction)
     }
 
+    /** The page numbers of page mode. foliate counts columns, so that a chapter ending in the first
+     *  of two would go past 100%, and of two comic pages side by side it names the one the last
+     *  page turn went to: it gets whole pages, and the second comic page, instead. */
+    #count(detail) {
+        const { sections } = this.book
+        if (this.view.isFixedLayout) { // every section is one page
+            if (this.renderer.columnCount > 1)
+                detail.index = Math.max(...this.renderer.getContents().map(({ index }) => index))
+            this.#page = { page: detail.index + 1, pages: sections.length }
+        } else if (detail.size) { // not in scroll mode
+            const pages = Math.ceil(1 / detail.size - 0.01)
+            const page = Math.floor(detail.fraction / detail.size + 0.01)
+            Object.assign(detail, { fraction: page / pages, size: 1 / pages })
+            this.#page = { page: page + 1, pages }
+        }
+    }
+
+    /** The last chapter that starts on screen, for files with several. In scroll mode foliate
+     *  already names one that is still up to a margin below the screen. */
+    #chapterOf({ tocItem, range, section }) {
+        const doc = range?.startContainer.ownerDocument
+        if (!this.scrolled || !tocItem || !doc) return tocItem ?? null
+        const bottom = this.renderer.end - VERTICAL_MARGIN
+        const items = this.#tocSections
+            .filter(([index]) => index <= section.current).map(([, , , item]) => item)
+        const isBelow = item => {
+            const target = this.book.resolveHref(item.href)
+            return target.index === section.current
+                && target.anchor(doc)?.getBoundingClientRect?.().top > bottom
+        }
+        let i = items.indexOf(tocItem)
+        while (i > 0 && isBelow(items[i])) i--
+        return items[i] ?? tocItem
+    }
+
     #relocated(detail) {
         this.location = {
             cfi: detail.cfi,
@@ -384,7 +480,7 @@ export class Engine extends EventTarget {
             fraction: detail.fraction ?? 0,
             sectionIndex: detail.section?.current ?? 0,
             sectionCount: detail.section?.total ?? this.book?.sections?.length ?? 0,
-            tocItem: detail.tocItem ?? null,
+            tocItem: this.#chapterOf(detail),
             timeInBook: detail.time?.total,
             timeInSection: detail.time?.section,
             ...this.edges(),

@@ -10,6 +10,8 @@ pip install -e ".[dev]"                                   # set up (inside a ven
 BOOKSHELF_DATA_DIR=./data-dev python -m bookshelf serve --port 8765 --reload
 python scripts/dev_seed.py --url http://localhost:8765    # demo data (demo / demo1234)
 pytest                                                    # tests (fast, isolated tmp data dirs)
+pytest tests/test_reader_browser.py                       # the reader in a real Chrome; skipped if
+                                                          # there is none (CHROME_PATH names one)
 node --test "tests/js/*.test.mjs"                         # tests of the reader's JS (no packages)
 ruff check . && ruff format .                             # lint + format (CI enforces both)
 alembic revision --autogenerate -m "describe change"      # after changing models.py
@@ -121,6 +123,7 @@ scripts/dev_seed.py  demo data for local development
 - **foliate-js** (`static/js/foliate/`): an unmodified copy, replaced as a whole when updating.
   Read `static/js/foliate/VENDORED.md` before touching the reader's foliate calls in `engine.js`
   or updating the copy: it lists the version, the foliate APIs we rely on and known quirks.
+  Run `tests/test_reader_browser.py` after either.
 
 - **KOReader sync** (`routers/kosync.py`): paths, the `x-auth-user`/`x-auth-key` headers, status
   codes, error codes (2001–2005) and JSON shapes must match koreader-sync-server. The key is

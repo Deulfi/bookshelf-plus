@@ -2,6 +2,12 @@
 // and into the paginator's layout attributes.
 import { allControls, controlCSS } from './config.js'
 
+export const VERTICAL_MARGIN = 48 // px above and below the text
+const MAX_HEIGHT = 1440 // px of text on a page, for windows that are very high
+// of a picture on a page: its heading or caption has to fit too
+export const PICTURE_HEIGHT =
+    `calc(min(100vh, ${MAX_HEIGHT + 2 * VERTICAL_MARGIN}px) - ${4 * VERTICAL_MARGIN}px)`
+
 const darkQuery = matchMedia('(prefers-color-scheme: dark)')
 
 /** The theme object currently in effect ("auto" follows the system light/dark setting). */
@@ -52,21 +58,70 @@ function themeCSS(theme) {
     ${theme.css ?? ''}\n`
 }
 
+const isScrolled = prefs => prefs.get('flow', 'scrolled') !== 'paginated'
+
 /** The full stylesheet injected into every section document. */
 export function bookCSS(config, prefs, fontsUrl) {
     const parts = [themeCSS(activeTheme(config, prefs)), fontCSS(config, prefs, fontsUrl)]
+    // foliate leaves no room above and below a chapter in scroll mode, and in page mode it moves
+    // a chapter of one column to the middle of the page
+    parts.push(isScrolled(prefs) ? `html { padding-block: ${VERTICAL_MARGIN}px !important; }`
+        : 'html { transform: none !important; }')
     for (const control of allControls(config))
         parts.push(controlCSS(control, prefs.get(control.key), config))
     return parts.filter(Boolean).join('\n')
 }
 
-/** Paginator attributes derived from the layout preferences. */
-export function rendererAttributes(prefs) {
+/** Paginator attributes derived from the layout preferences and the size of the book's area.
+ *
+ *  The side margin of the preferences is also the space between two columns. foliate adds its own
+ *  margins up differently, so all it gets is the result: `gap` stays 0. The order matters: it
+ *  closes the other chapters when `no-continuous-scroll` is set, but only in scroll mode.
+ *
+ *  `vertical`: the lines run down the page (Japanese), and the columns are rows. */
+export function rendererAttributes(prefs, { width, height }, vertical) {
+    const maxWidth = prefs.get('maxWidth', 720)
+    const margin = prefs.get('margin', 6) / 100
+    const px = value => `${Math.max(0, value)}px`
+    const common = { gap: '0%', 'no-preload': '' } // one chapter at a time
+    if (isScrolled(prefs)) {
+        const side = px(2 * width * margin / (1 - margin)) // foliate halves it
+        return {
+            ...common,
+            flow: 'scrolled',
+            'max-inline-size': px(maxWidth),
+            'max-column-count': '99', // the scroll bar belongs at the edge of the window
+            'margin-left': side,
+            'margin-right': side,
+            // where a place it goes to ends up on screen, less the 3 px that foliate adds
+            'margin-top': px(VERTICAL_MARGIN - 3),
+            'margin-bottom': px(VERTICAL_MARGIN),
+            'no-continuous-scroll': '',
+            'no-swipe': '', // chapter-flow.js goes to the next chapter
+        }
+    }
+    const most = (width > height) === vertical ? 1 : prefs.get('columns', 2)
+    const length = vertical ? height - 2 * VERTICAL_MARGIN : width * (1 - margin)
+    const size = Math.min(length, maxWidth * most) // columns with half a gap around
+    const columns = Math.min(most, Math.ceil(size / maxWidth))
+    const gap = size * margin / (1 - margin)
+    const side = px(vertical ? width * margin / 2 + gap : gap)
+    const above = px(vertical ? ((height - size) / columns + VERTICAL_MARGIN) / 3
+        : Math.max(VERTICAL_MARGIN, (height - MAX_HEIGHT) / 2))
     return {
-        flow: prefs.get('flow', 'scrolled') === 'paginated' ? 'paginated' : 'scrolled',
-        'max-inline-size': `${prefs.get('maxWidth', 720)}px`,
-        gap: `${prefs.get('margin', 6)}%`,
-        'max-column-count': String(prefs.get('columns', 2)),
+        ...common,
+        flow: 'paginated',
+        // foliate adds the margins to this, and half a gap between columns
+        'max-inline-size': px(vertical ? maxWidth
+            : (size - gap * (columns > 1 ? 2.5 : 2)) / columns),
+        'max-column-count': String(vertical ? columns - 1 : columns), // foliate allows one more row
+        'column-gap': px(gap),
+        'margin-left': side,
+        'margin-right': side,
+        'margin-top': above,
+        'margin-bottom': above,
+        'no-continuous-scroll': null,
+        'no-swipe': null,
     }
 }
 

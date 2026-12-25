@@ -59,8 +59,12 @@ function applyAppearance() {
     const theme = activeTheme(config, prefs)
     applyChromeTheme(theme)
     if (!engine.renderer) return
-    engine.setAttributes(rendererAttributes(prefs))
+    applyLayout()
     engine.setStyles(bookCSS(config, prefs, boot.fontsUrl))
+}
+function applyLayout() {
+    engine.setAttributes(
+        rendererAttributes(prefs, engine.view.getBoundingClientRect(), engine.vertical))
 }
 prefs.addEventListener('change', ({ detail }) => {
     applyAppearance()
@@ -88,6 +92,7 @@ try {
     throw error
 }
 applyAppearance()
+new ResizeObserver(applyLayout).observe(engine.view)
 
 await loadPlugins(boot.plugins ?? [])
 bars = new Bars(ctx, config.layout)
@@ -230,6 +235,7 @@ function onKey(e) {
 }
 
 engine.addEventListener('load', ({ detail: { doc } }) => {
+    applyLayout() // of the new chapter's writing mode
     const frame = doc.defaultView?.frameElement ?? null
     doc.addEventListener('click', e => onBookClick(e, frame))
     doc.addEventListener('keydown', onKey)

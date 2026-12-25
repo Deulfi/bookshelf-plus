@@ -1,13 +1,23 @@
 import * as CFI from './epubcfi.js'
-import { TOCProgress, SectionProgress } from './progress.js'
+import { TOCProgress, SectionProgress, PageProgress } from './progress.js'
 import { Overlayer } from './overlayer.js'
 import { textWalker } from './text-walker.js'
+import { CHUNK_ATTRIBUTE } from './section-chunks.js'
 
 const SEARCH_PREFIX = 'foliate-search:'
+
+const NOTE_PREFIX = 'foliate-note:'
 
 const isZip = async file => {
     const arr = new Uint8Array(await file.slice(0, 4).arrayBuffer())
     return arr[0] === 0x50 && arr[1] === 0x4b && arr[2] === 0x03 && arr[3] === 0x04
+}
+
+const isPDF = async file => {
+    const arr = new Uint8Array(await file.slice(0, 5).arrayBuffer())
+    return arr[0] === 0x25
+        && arr[1] === 0x50 && arr[2] === 0x44 && arr[3] === 0x46
+        && arr[4] === 0x2d
 }
 
 const isCBZ = ({ name, type }) =>
@@ -96,6 +106,10 @@ export const makeBook = async file => {
             book = await new EPUB(loader).init()
         }
     }
+    else if (await isPDF(file)) {
+        const { makePDF } = await import('./pdf.js')
+        book = await makePDF(file)
+    }
     else {
         const { isMOBI, MOBI } = await import('./mobi.js')
         if (await isMOBI(file)) {
@@ -133,7 +147,15 @@ class CursorAutohider {
     cloneFor(el) {
         return new CursorAutohider(el, this.#check, this.#state)
     }
+    #hasSelection() {
+        const selection = this.#el.ownerDocument?.getSelection()
+        return selection ? !selection.isCollapsed : false
+    }
     hide() {
+        // The pointer is what the reader aims a selection with, so leave it
+        // alone while one stands: a paused drag, or a double-click word
+        // select (which fires no mousemove at all), would otherwise blank it.
+        if (this.#hasSelection()) return
         this.#el.style.cursor = 'none'
         this.#state.hidden = true
     }
@@ -200,11 +222,13 @@ const languageInfo = lang => {
 }
 
 export class View extends HTMLElement {
-    #root = this.attachShadow({ mode: 'closed' })
+    #root = this.attachShadow({ mode: 'open' })
     #sectionProgress
     #tocProgress
     #pageProgress
+    #cfiProgress
     #searchResults = new Map()
+    #overlayerListeners = new WeakMap()
     #cursorAutohider = new CursorAutohider(this, () =>
         this.hasAttribute('autohide-cursor'))
     isFixedLayout = false
@@ -212,9 +236,10 @@ export class View extends HTMLElement {
     history = new History()
     constructor() {
         super()
-        this.history.addEventListener('popstate', ({ detail }) => {
-            const resolved = this.resolveNavigation(detail.state)
-            this.renderer.goTo(resolved)
+        this.history.addEventListener('popstate', async ({ detail }) => {
+            // a book can resolve a target asynchronously (KF8's resolveHref)
+            const resolved = await this.resolveNavigation(detail.state)
+            this.renderer.goTo({ ...resolved, focus: true })
         })
     }
     async open(book) {
@@ -236,6 +261,7 @@ export class View extends HTMLElement {
             await this.#pageProgress.init({
                 toc: book.pageList ?? [], ids, splitHref, getFragment })
         }
+        this.#cfiProgress = new PageProgress(book, this.resolveNavigation.bind(this))
 
         this.isFixedLayout = this.book.rendition?.layout === 'pre-paginated'
         if (this.isFixedLayout) {
@@ -287,6 +313,7 @@ export class View extends HTMLElement {
         this.#sectionProgress = null
         this.#tocProgress = null
         this.#pageProgress = null
+        this.#cfiProgress = null
         this.#searchResults = new Map()
         this.lastLocation = null
         this.history.clear()
@@ -347,9 +374,19 @@ export class View extends HTMLElement {
                 Promise.resolve(this.#emit('external-link', { a, href }, true))
                     .then(x => x ? globalThis.open(href, '_blank') : null)
                     .catch(e => console.error(e))
-            else Promise.resolve(this.#emit('link', { a, href }, true))
-                .then(x => x ? this.goTo(href) : null)
-                .catch(e => console.error(e))
+            else {
+                let internalHref = href
+                if (!book.resolveHref(href)) {
+                    const hashIndex = href_.indexOf('#')
+                    if (hashIndex >= 0) {
+                        const hash = href_.slice(hashIndex)
+                        internalHref = section?.resolveHref?.(hash) ?? href
+                    }
+                }
+                Promise.resolve(this.#emit('link', { a, href: internalHref }, true))
+                    .then(x => x ? this.goTo(internalHref, { focus: true }) : null)
+                    .catch(e => console.error(e))
+            }
         })
     }
     async addAnnotation(annotation, remove) {
@@ -357,7 +394,7 @@ export class View extends HTMLElement {
         if (value.startsWith(SEARCH_PREFIX)) {
             const cfi = value.replace(SEARCH_PREFIX, '')
             const { index, anchor } = await this.resolveNavigation(cfi)
-            const obj = this.#getOverlayer(index)
+            const obj = this.#getOverlayer(index, anchor)
             if (obj) {
                 const { overlayer, doc } = obj
                 if (remove) {
@@ -365,39 +402,93 @@ export class View extends HTMLElement {
                     return
                 }
                 const range = doc ? anchor(doc) : anchor
-                overlayer.add(value, range, Overlayer.outline)
+                if (range) overlayer.add(value, range, Overlayer.outline)
+            }
+            return
+        } else if (value.startsWith(NOTE_PREFIX)) {
+            const cfi = value.replace(NOTE_PREFIX, '')
+            const { index, anchor } = await this.resolveNavigation(cfi)
+            const obj = this.#getOverlayer(index, anchor)
+            if (obj) {
+                const { overlayer, doc } = obj
+                if (remove) {
+                    overlayer.remove(value)
+                    return
+                }
+                const range = doc ? anchor(doc) : anchor
+                if (range) {
+                    const draw = (func, opts) => overlayer.add(value, range, func, opts)
+                    this.#emit('draw-annotation', { draw, annotation, doc, range })
+                }
             }
             return
         }
         const { index, anchor } = await this.resolveNavigation(value)
-        const obj = this.#getOverlayer(index)
+        const obj = this.#getOverlayer(index, anchor)
         if (obj) {
             const { overlayer, doc } = obj
             overlayer.remove(value)
             if (!remove) {
                 const range = doc ? anchor(doc) : anchor
-                const draw = (func, opts) => overlayer.add(value, range, func, opts)
-                this.#emit('draw-annotation', { draw, annotation, doc, range })
+                if (range) {
+                    const draw = (func, opts) => overlayer.add(value, range, func, opts)
+                    this.#emit('draw-annotation', { draw, annotation, doc, range })
+                }
             }
         }
-        const label = this.#tocProgress.getProgress(index)?.label ?? ''
+        const label = this.#tocProgress?.getProgress(index)?.label ?? ''
         return { index, label }
     }
     deleteAnnotation(annotation) {
         return this.addAnnotation(annotation, true)
     }
-    #getOverlayer(index) {
-        return this.renderer.getContents()
-            .find(x => x.index === index && x.overlayer)
+    #getOverlayer(index, anchor) {
+        const candidates = this.renderer.getContents()
+            .filter(x => x.index === index && x.overlayer)
+        // A chunked section can have several chunks rendered at once; take the
+        // one holding the target rather than one of its placeholders
+        if (candidates.length > 1 && typeof anchor === 'function')
+            return candidates.find(({ doc }) => {
+                try {
+                    const target = anchor(doc)
+                    const node = target?.startContainer ?? target
+                    const el = node?.nodeType === 1 ? node : node?.parentElement
+                    return el && !el.closest(`[${CHUNK_ATTRIBUTE}]`)
+                } catch { return false }
+            }) ?? candidates[0]
+        return candidates[0]
     }
     #createOverlayer({ doc, index }) {
         const overlayer = new Overlayer(doc)
+        // A refreshed page gets a new overlayer: drop the old one's listeners,
+        // or a highlight deleted since still answers clicks.
+        this.#overlayerListeners.get(doc)?.abort()
+        const listeners = new AbortController()
+        this.#overlayerListeners.set(doc, listeners)
+        const { signal } = listeners
         doc.addEventListener('click', e => {
-            const [value, range] = overlayer.hitTest(e)
+            const [value, range, rect] = overlayer.hitTest(e)
             if (value && !value.startsWith(SEARCH_PREFIX)) {
-                this.#emit('show-annotation', { value, index, range })
+                this.#emit('show-annotation', { value, index, range, rect })
             }
-        }, false)
+        }, { signal })
+
+        let lastHitTestTime = 0
+        const THROTTLE_MS = 200
+        const isAndroid = /Android/i.test(navigator.userAgent)
+
+        doc.addEventListener('mousemove', (e) => {
+            if (isAndroid) return
+            const now = performance.now()
+            if (now - lastHitTestTime < THROTTLE_MS) return
+            lastHitTestTime = now
+            const [value] = overlayer.hitTest(e)
+            if (value && !value.startsWith(SEARCH_PREFIX)) {
+                doc.body.style.cursor = 'pointer'
+            } else {
+                doc.body.style.cursor = ''
+            }
+        }, { signal })
 
         const list = this.#searchResults.get(index)
         if (list) for (const item of list) this.addAnnotation(item)
@@ -410,7 +501,7 @@ export class View extends HTMLElement {
         const resolved = await this.goTo(value)
         if (resolved) {
             const { index, anchor } = resolved
-            const { doc } =  this.#getOverlayer(index)
+            const { doc } =  this.#getOverlayer(index, anchor)
             const range = anchor(doc)
             this.#emit('show-annotation', { value, index, range })
         }
@@ -444,10 +535,14 @@ export class View extends HTMLElement {
             console.error(`Could not resolve target ${target}`)
         }
     }
-    async goTo(target) {
-        const resolved = this.resolveNavigation(target)
+    // `focus` moves focus to the destination: pass it for a navigation the
+    // user asked for (a TOC entry, a link), never for one that runs on its own
+    // (restoring the reading position, sync, read aloud).
+    async goTo(target, { focus = false } = {}) {
         try {
-            await this.renderer.goTo(resolved)
+            // a book can resolve a target asynchronously (KF8's resolveHref)
+            const resolved = await this.resolveNavigation(target)
+            await this.renderer.goTo(focus ? { ...resolved, focus } : resolved)
             this.history.pushState(target)
             return resolved
         } catch(e) {
@@ -483,6 +578,11 @@ export class View extends HTMLElement {
         const pageItem = this.#pageProgress?.getProgress(index, range)
         return { tocItem, pageItem }
     }
+    async getCFIProgress(cfi) {
+        const progress = await this.#cfiProgress?.getProgress(cfi)
+        if (!progress || progress.index === -1) return null
+        return this.#sectionProgress?.getProgress(progress.index, progress.fraction)
+    }
     async getTOCItemOf(target) {
         try {
             const { index, anchor } = await this.resolveNavigation(target)
@@ -491,7 +591,7 @@ export class View extends HTMLElement {
             const isRange = frag instanceof Range
             const range = isRange ? frag : doc.createRange()
             if (!isRange) range.selectNodeContents(frag)
-            return this.#tocProgress.getProgress(index, range)
+            return this.#tocProgress?.getProgress(index, range)
         } catch(e) {
             console.error(e)
             console.error(`Could not get ${target}`)
@@ -503,24 +603,40 @@ export class View extends HTMLElement {
     async next(distance) {
         await this.renderer.next(distance)
     }
+    async pan(dx, dy) {
+        await this.renderer.pan(dx, dy)
+    }
+    isOverflowX() {
+        return this.renderer.isOverflowX
+    }
+    isOverflowY() {
+        return this.renderer.isOverflowY
+    }
     goLeft() {
         return this.book.dir === 'rtl' ? this.next() : this.prev()
     }
     goRight() {
         return this.book.dir === 'rtl' ? this.prev() : this.next()
     }
+    // A matcher result carries a primary `range` (nav/excerpt anchor) and, for
+    // nearby-words, per-word `subRanges` to highlight each matched word.
+    #toSearchMatch(index, { range, excerpt, subRanges }) {
+        const cfi = this.getCFI(index, range)
+        if (subRanges?.length)
+            return { cfi, cfis: subRanges.map(r => this.getCFI(index, r)), excerpt }
+        return { cfi, excerpt }
+    }
     async * #searchSection(matcher, query, index) {
         const doc = await this.book.sections[index].createDocument()
-        for (const { range, excerpt } of matcher(doc, query))
-            yield { cfi: this.getCFI(index, range), excerpt }
+        for (const match of matcher(doc, query))
+            yield this.#toSearchMatch(index, match)
     }
     async * #searchBook(matcher, query) {
         const { sections } = this.book
         for (const [index, { createDocument }] of sections.entries()) {
             if (!createDocument) continue
             const doc = await createDocument()
-            const subitems = Array.from(matcher(doc, query), ({ range, excerpt }) =>
-                ({ cfi: this.getCFI(index, range), excerpt }))
+            const subitems = Array.from(matcher(doc, query), match => this.#toSearchMatch(index, match))
             const progress = (index + 1) / sections.length
             yield { progress }
             if (subitems.length) yield { index, subitems }
@@ -529,33 +645,57 @@ export class View extends HTMLElement {
     async * search(opts) {
         this.clearSearch()
         const { searchMatcher } = await import('./search.js')
-        const { query, index } = opts
+        const { sections } = this.book
+        const { query, index, results } = opts
         const matcher = searchMatcher(textWalker,
             { defaultLocale: this.language, ...opts })
-        const iter = index != null
-            ? this.#searchSection(matcher, query, index)
-            : this.#searchBook(matcher, query)
+
+        const iter = results?.length
+            ? (async function* () {
+                for (const result of results) {
+                    if (result.subitems) {
+                        const progress = (result.index + 1) / sections.length
+                        yield { progress }
+                        yield { index: result.index, subitems: result.subitems }
+                    } else {
+                        yield { cfi: result.cfi, cfis: result.cfis, excerpt: result.excerpt }
+                    }
+                }
+            })()
+            : index != null
+                ? this.#searchSection(matcher, query, index)
+                : this.#searchBook(matcher, query)
 
         const list = []
+        const seen = new Set()
         this.#searchResults.set(index, list)
+        // Add one annotation per unique CFI (a nearby-words match carries several
+        // via `cfis`); dedupe so overlapping CFIs don't collide in #searchResults.
+        const addHighlights = (cfis, sink, sinkSeen) => {
+            for (const cfi of cfis) {
+                if (sinkSeen.has(cfi)) continue
+                sinkSeen.add(cfi)
+                const item = { value: SEARCH_PREFIX + cfi }
+                sink.push(item)
+                this.addAnnotation(item)
+            }
+        }
 
         for await (const result of iter) {
             if (result.subitems){
-                const list = result.subitems
-                    .map(({ cfi }) => ({ value: SEARCH_PREFIX + cfi }))
-                this.#searchResults.set(result.index, list)
-                for (const item of list) this.addAnnotation(item)
+                const sectionList = []
+                const sectionSeen = new Set()
+                for (const item of result.subitems)
+                    addHighlights(item.cfis ?? [item.cfi], sectionList, sectionSeen)
+                this.#searchResults.set(result.index, sectionList)
                 yield {
-                    label: this.#tocProgress.getProgress(result.index)?.label ?? '',
+                    index: result.index,
+                    label: this.#tocProgress?.getProgress(result.index)?.label ?? '',
                     subitems: result.subitems,
                 }
             }
             else {
-                if (result.cfi) {
-                    const item = { value: SEARCH_PREFIX + result.cfi }
-                    list.push(item)
-                    this.addAnnotation(item)
-                }
+                if (result.cfi) addHighlights(result.cfis ?? [result.cfi], list, seen)
                 yield result
             }
         }
@@ -566,15 +706,22 @@ export class View extends HTMLElement {
             for (const item of list) this.deleteAnnotation(item)
         this.#searchResults.clear()
     }
-    async initTTS(granularity = 'word') {
-        const doc = this.renderer.getContents()[0].doc
+    async initTTS(granularity = 'word', nodeFilter, highlighter) {
+        const contents = this.renderer.getContents()
+        const primaryIndex = this.renderer.primaryIndex
+        const primary = contents.find(x => x.index === primaryIndex) ?? contents[0]
+        const doc = primary?.doc
+        if (!doc) return
         if (this.tts && this.tts.doc === doc) return
         const { TTS } = await import('./tts.js')
-        this.tts = new TTS(doc, textWalker, range =>
-            this.renderer.scrollToAnchor(range, true), granularity)
+        this.tts = new TTS(doc, textWalker, nodeFilter, highlighter || (range =>
+            this.renderer.scrollToAnchor(range, true)), granularity)
     }
     startMediaOverlay() {
-        const { index } = this.renderer.getContents()[0]
+        const contents = this.renderer.getContents()
+        const primaryIndex = this.renderer.primaryIndex
+        const primary = contents.find(x => x.index === primaryIndex) ?? contents[0]
+        const { index } = primary ?? {}
         return this.mediaOverlay.start(index)
     }
 }

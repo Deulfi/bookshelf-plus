@@ -23,6 +23,39 @@ const MIME = {
     JS: /\/(x-)?(javascript|ecmascript)/,
 }
 
+// a document declared XHTML that the XML parser could not parse
+const isBrokenXHTML = doc => doc.querySelector('parsererror')
+    || !doc.documentElement?.namespaceURI
+// Void elements that Adobe InDesign / Digital Editions exports leave unclosed
+// (`<meta charset="utf-8">` constantly), the usual reason such a file is not
+// well-formed XML. Lowercase only: XHTML is case-sensitive, and an uppercase
+// `<BR>` closed as `<BR/>` would parse as an unknown element instead of a
+// line break, so those files keep taking the HTML path.
+const VOID_ELEMENT_RE = /<(meta|link|br|img|hr|input|col|area|base|embed|param|source|track|wbr)(?=[\s/>])((?:[^<>"']|"[^"]*"|'[^']*')*)>/g
+const closeVoidElements = str => str.replace(VOID_ELEMENT_RE,
+    (tag, name, attrs) => attrs.trimEnd().endsWith('/') ? tag : `<${name}${attrs}/>`)
+// Parse a content document. A file the manifest declares as XHTML but which
+// is not well-formed XML first gets its unclosed void elements closed and is
+// parsed as XML again; only if that still fails is it parsed as HTML. The
+// HTML parser is not a faithful reading of such a file: it ignores `/>` on
+// non-void elements and re-opens formatting elements across blocks, so an
+// `<a id="page_25"/>` at the top of a paragraph swallows every following
+// `<p>` until the next anchor, and positions (CFIs, other readers' locators)
+// stop matching the book's real structure. Shared by the render path
+// (`loadReplaced`) and the off-screen path (`loadDocument`) so both see the
+// same DOM.
+const parseContentDocument = (parser, str, mediaType) => {
+    let doc = parser.parseFromString(str, mediaType)
+    if (mediaType !== MIME.XHTML || !isBrokenXHTML(doc)) return { doc, mediaType }
+    const repaired = closeVoidElements(str)
+    if (repaired !== str) {
+        doc = parser.parseFromString(repaired, mediaType)
+        if (!isBrokenXHTML(doc)) return { doc, mediaType }
+    }
+    console.warn(doc.querySelector('parsererror')?.innerText ?? 'Invalid XHTML')
+    return { doc: parser.parseFromString(str, MIME.HTML), mediaType: MIME.HTML }
+}
+
 // https://www.w3.org/TR/epub-33/#sec-reserved-prefixes
 const PREFIX = {
     a11y: 'http://www.idpf.org/epub/vocab/package/a11y/#',
@@ -92,16 +125,30 @@ const childGetter = (doc, ns) => {
     }
 }
 
-const resolveURL = (url, relativeTo) => {
+// Zip entry names are raw, so a resolved href has to be fully decoded to match
+// one. `decodeURI()` can't do it: by spec it preserves the reserved set
+// (`; / ? : @ & = + $ , #`), leaving an entry named `a&b.html` unreachable
+// behind its manifest href `a%26b.html`. Decode as a component instead, keeping
+// only `/` and `#` encoded, which would otherwise turn into a path or fragment
+// separator. Malformed escapes (a bare `%` in a name) decode to themselves.
+const decodeURIPath = path => {
     try {
-        // replace %2c in the url with a comma, this might be introduced by calibre
-        url = url.replace(/%2c/, ',')
-        if (relativeTo.includes(':') && !relativeTo.startsWith('OEBPS')) return new URL(url, relativeTo)
+        return decodeURIComponent(path.replace(/%(2f|23)/gi, '%25$1'))
+    } catch {
+        return path
+    }
+}
+
+const resolveURL = (url, relativeTo) => {
+    // a link out of the book keeps its query, which only paths in the book drop
+    if (isExternal(url)) return url
+    try {
+        if (isExternal(relativeTo)) return new URL(url, relativeTo)
         // the base needs to be a valid URL, so set a base URL and then remove it
         const root = 'https://invalid.invalid/'
         const obj = new URL(url, root + relativeTo)
         obj.search = ''
-        return decodeURI(obj.href.replace(root, ''))
+        return decodeURIPath(obj.href.replace(root, ''))
     } catch(e) {
         console.warn(e)
         return url
@@ -121,13 +168,33 @@ const pathRelative = (from, to) => {
 
 const pathDirname = str => str.slice(0, str.lastIndexOf('/') + 1)
 
-// replace asynchronously and sequentially
+// Run `f` over `items` with bounded concurrency, preserving order. Resource
+// loads inside `loadReplaced` used to be fully serial -- one image/CSS after
+// another, each paying its own ZIP read, which stacks up on image-heavy
+// sections (worse on weak devices). Tasks are independent; a rejection still
+// propagates through Promise.all, just like the old serial loop aborted at
+// the first failure. Order is preserved by writing into preallocated slots.
+const mapBounded = async (items, f, limit = 4) => {
+    if (!items.length) return []
+    const results = new Array(items.length)
+    let next = 0
+    await Promise.all(Array.from({ length: Math.min(limit, items.length) },
+        async () => {
+            while (next < items.length) {
+                const i = next++
+                results[i] = await f(items[i], i)
+            }
+        }))
+    return results
+}
+
+// replace asynchronously; matches were resolved with bounded concurrency
+// (was: strictly sequential) and are substituted back in match order
 // same technique as https://stackoverflow.com/a/48032528
 const replaceSeries = async (str, regex, f) => {
     const matches = []
     str.replace(regex, (...args) => (matches.push(args), null))
-    const results = []
-    for (const args of matches) results.push(await f(...args))
+    const results = await mapBounded(matches, args => f(...args))
     return str.replace(regex, () => results.shift())
 }
 
@@ -170,6 +237,47 @@ const getPropertyURL = (value, prefixes) => {
     const reference = b ? b : a
     const baseURL = prefixes.get(prefix)
     return baseURL ? baseURL + reference : null
+}
+
+// See the call site in getMetadata() for the two calibre encodings this reads.
+const getCalibreUserMetadata = (metaEls, legacyMeta) => {
+    // calibre's to_json wraps non-JSON types; only datetime appears in columns
+    const fromJSON = x => x?.__class__ === 'datetime.datetime' ? x.__value__ : x
+    const isEmpty = (value, datatype) => value == null || value === ''
+        || Array.isArray(value) && !value.length
+        // calibre can't distinguish these from unset, and neither can we
+        || datatype === 'datetime' && String(value).startsWith('0101-01-01')
+        || datatype === 'rating' && !value
+    const columns = []
+    const add = (key, fm) => {
+        if (!key?.startsWith('#') || typeof fm !== 'object' || !fm) return
+        const datatype = fm.datatype ?? 'text'
+        const value = fromJSON(fm['#value#'])
+        if (isEmpty(value, datatype)) return
+        const extra = fromJSON(fm['#extra#'])
+        const label = key.slice(1)
+        columns.push({
+            label,
+            name: typeof fm.name === 'string' && fm.name ? fm.name : label,
+            datatype, value,
+            ...extra != null ? { extra } : {},
+        })
+    }
+    for (const el of metaEls ?? []) {
+        if (el.getAttribute('property')?.toLowerCase() !== 'calibre:user_metadata') continue
+        try {
+            for (const [key, fm] of Object.entries(JSON.parse(getElementText(el))))
+                add(key, fm)
+        } catch {}
+    }
+    if (!columns.length)
+        for (const [name, content] of Object.entries(legacyMeta ?? {})) {
+            if (!name.startsWith('calibre:user_metadata:')) continue
+            try {
+                add(name.slice('calibre:user_metadata:'.length), JSON.parse(content))
+            } catch {}
+        }
+    return columns.length ? columns : null
 }
 
 const getMetadata = opf => {
@@ -237,6 +345,10 @@ const getMetadata = opf => {
         // NOTE: webpub requires number but EPUB allows values like "2.2.1"
         position: one(x.props?.['group-position']),
     })
+    const makeSeries = x => ({
+        name: x.value,
+        position: one(x.props?.['group-position']),
+    })
     const makeAltIdentifier = x => {
         const { value } = x
         if (/^urn:/i.test(value)) return value
@@ -277,11 +389,11 @@ const getMetadata = opf => {
         subject: dc.subject?.map(makeContributor),
         belongsTo: {
             collection: belongsTo.collection?.map(makeCollection),
-            series: belongsTo.series?.map(makeCollection)
-            ?? legacyMeta?.['calibre:series'] ? {
+            series: belongsTo.series?.map(makeSeries)
+            ?? (legacyMeta?.['calibre:series'] ? {
                 name: legacyMeta?.['calibre:series'],
                 position: parseFloat(legacyMeta?.['calibre:series_index']),
-            } : null,
+            } : null),
         },
         altIdentifier: dc.identifier?.map(makeAltIdentifier),
         source: dc.source?.map(makeAltIdentifier), // NOTE: not in webpub schema
@@ -294,12 +406,28 @@ const getMetadata = opf => {
     for (const [keys, val] of [].concat(
         dc.creator?.map(makeContributor)?.map(remapContributor('author')) ?? [],
         dc.contributor?.map(makeContributor)?.map(remapContributor('contributor')) ?? []))
-        for (const key of keys)
+        for (const key of keys) {
+            // if already parsed publisher don't remap it from author/contributor again
+            if (key === 'publisher' && metadata.publisher) continue
             if (metadata[key]) metadata[key].push(val)
             else metadata[key] = [val]
+        }
     tidy(metadata)
     if (metadata.altIdentifier === metadata.identifier)
         delete metadata.altIdentifier
+    // Calibre embeds its custom columns ("user metadata") when polishing or
+    // sending books. Two encodings (see calibre's opf2.py/opf3.py):
+    //   OPF 2: <meta name="calibre:user_metadata:#label" content="{json}"/> per column
+    //   OPF 3: a single <meta property="calibre:user_metadata"> whose text is
+    //          a JSON dict of all columns keyed by "#label"; calibre prefers
+    //          this form over the legacy metas when both are present
+    // The column value lives in `#value#` (series index in `#extra#`);
+    // datetimes are wrapped as {"__class__": "datetime.datetime",
+    // "__value__": <ISO>} with 0101-01-01 meaning unset. Embedded files carry
+    // every column of the library, so empty values are dropped here. Must run
+    // after tidy(), which would otherwise collapse single-element value arrays.
+    const calibreColumns = getCalibreUserMetadata(els.meta, legacyMeta)
+    if (calibreColumns) metadata.calibreColumns = calibreColumns
 
     const rendition = {}
     const media = {}
@@ -391,6 +519,68 @@ const parseClock = str => {
         : unit === 'ms' ? .001
         : 1
     return n * f
+}
+
+const IMAGE_EXTENSIONS = ['jpg', 'jpeg', 'png', 'gif', 'webp']
+const FONT_EXTENSIONS = ['woff', 'woff2', 'ttf', 'otf']
+
+const getImageMediaType = (path) => {
+    const extension = path.toLowerCase().split('.').pop()
+    const mediaTypeMap = {
+        'jpg': 'image/jpeg',
+        'jpeg': 'image/jpeg',
+        'png': 'image/png',
+        'gif': 'image/gif',
+        'webp': 'image/webp',
+        'svg': 'image/svg+xml',
+    }
+    return mediaTypeMap[extension] || 'image/jpeg'
+}
+
+const getFontMediaType = (path) => {
+    const extension = path.toLowerCase().split('.').pop()
+    const mediaTypeMap = {
+        'woff': 'font/woff',
+        'woff2': 'font/woff2',
+        'ttf': 'font/ttf',
+        'otf': 'font/otf',
+    }
+    return mediaTypeMap[extension] || 'font/ttf'
+}
+
+const AUDIO_VIDEO_MEDIA_TYPES = {
+    'mp4': 'video/mp4',
+    'm4v': 'video/mp4',
+    'webm': 'video/webm',
+    'ogv': 'video/ogg',
+    'mov': 'video/quicktime',
+    'mp3': 'audio/mpeg',
+    'm4a': 'audio/mp4',
+    'm4b': 'audio/mp4',
+    'aac': 'audio/aac',
+    'oga': 'audio/ogg',
+    'ogg': 'audio/ogg',
+    'opus': 'audio/ogg',
+    'wav': 'audio/wav',
+    'flac': 'audio/flac',
+}
+
+const AUDIO_VIDEO_EXTENSIONS = Object.keys(AUDIO_VIDEO_MEDIA_TYPES)
+
+const getAudioVideoMediaType = path =>
+    AUDIO_VIDEO_MEDIA_TYPES[path.toLowerCase().split('.').pop()]
+
+// Container entry whose file name ends in `cover`/`couv` (the French
+// spelling) plus an image extension, e.g. `cover.jpg`, `Images/Cover.PNG`,
+// `couv.jpeg`. Same shape `gnome-epub-thumbnailer` falls back to.
+const UNDECLARED_COVER_RE = /(?:cover|couv)\.(?:jpe?g|png|gif|webp|svg)$/i
+
+// Last-ditch cover lookup for EPUBs where the manifest resolves to nothing:
+// scan the container's own file names. `names` is iterated in central
+// directory order, so the first match wins.
+const findUndeclaredCover = names => {
+    for (const name of names) if (UNDECLARED_COVER_RE.test(name)) return name
+    return null
 }
 
 class MediaOverlay extends EventTarget {
@@ -552,12 +742,37 @@ class MediaOverlay extends EventTarget {
     }
 }
 
-const isUUID = /([0-9a-f]{8})-([0-9a-f]{4})-([0-9a-f]{4})-([0-9a-f]{4})-([0-9a-f]{12})/
+const isUUID = /([0-9a-f]{8})-([0-9a-f]{4})-([0-9a-f]{4})-([0-9a-f]{4})-([0-9a-f]{12})/i
 
 const getUUID = opf => {
-    for (const el of opf.getElementsByTagNameNS(NS.DC, 'identifier')) {
-        const [id] = getElementText(el).split(':').slice(-1)
-        if (isUUID.test(id)) return id
+    const extractUUID = el => {
+        const text = getElementText(el)
+        const id = text.split(':').slice(-1)[0]
+        const match = isUUID.exec(id)
+        return match ? match[0] : null
+    }
+    const identifiers = Array.from(opf.getElementsByTagNameNS(NS.DC, 'identifier'))
+    // 1. Prefer the unique-identifier (used by Adobe font obfuscation)
+    const uniqueIdAttr = opf.documentElement.getAttribute('unique-identifier')
+    if (uniqueIdAttr) {
+        const el = identifiers.find(el => el.getAttribute('id') === uniqueIdAttr)
+        if (el) {
+            const uuid = extractUUID(el)
+            if (uuid) return uuid
+        }
+    }
+    // 2. Prefer urn:uuid: identifiers (standard UUID URN per RFC 4122)
+    for (const el of identifiers) {
+        const text = getElementText(el)
+        if (/^urn:uuid:/i.test(text)) {
+            const uuid = extractUUID(el)
+            if (uuid) return uuid
+        }
+    }
+    // 3. Fall back to any identifier containing a UUID
+    for (const el of identifiers) {
+        const uuid = extractUUID(el)
+        if (uuid) return uuid
     }
     return ''
 }
@@ -645,8 +860,12 @@ class Resources {
             .map(item => {
                 item.href = resolveHref(item.href)
                 item.properties = item.properties?.split(/\s/)
+                // media types are case-insensitive and may carry parameters;
+                // everything downstream compares the bare lowercase type
+                item.mediaType = item.mediaType?.split(';')[0].trim().toLowerCase()
                 return item
             })
+        this.manifestById = new Map(this.manifest.map(item => [item.id, item]))
         this.spine = $$itemref
             .map(getAttributes('idref', 'id', 'linear', 'properties'))
             .map(item => (item.properties = item.properties?.split(/\s/), item))
@@ -666,20 +885,27 @@ class Resources {
                 href: resolveHref(href),
             }))
 
+        const coverMeta = $$$(opf, 'meta')
+            .find(filterAttribute('name', 'cover'))
+            ?.getAttribute('content')
         this.cover = this.getItemByProperty('cover-image')
-            // EPUB 2 compat
-            ?? this.getItemByID($$$(opf, 'meta')
-                .find(filterAttribute('name', 'cover'))
-                ?.getAttribute('content'))
+            // EPUB 2 compat; some producers put the image's href in `content`
+            // instead of its manifest id
+            ?? this.getItemByID(coverMeta)
+            ?? (coverMeta ? this.getItemByHref(resolveHref(coverMeta)) : null)
+            ?? this.manifest.find(item => item.id === 'cover'
+                && item.mediaType.startsWith('image'))
             ?? this.manifest.find(item => item.href.includes('cover')
                 && item.mediaType.startsWith('image'))
             ?? this.getItemByHref(this.guide
                 ?.find(ref => ref.type.includes('cover'))?.href)
+            // last resort: first image in manifest
+            ?? this.manifest.find(item => item.mediaType.startsWith('image'))
 
         this.cfis = CFI.fromElements($$itemref)
     }
     getItemByID(id) {
-        return this.manifest.find(item => item.id === id)
+        return this.manifestById.get(id)
     }
     getItemByHref(href) {
         return this.manifest.find(item => item.href === href)
@@ -707,19 +933,23 @@ class Resources {
 
 class Loader {
     #cache = new Map()
+    #cacheXHTMLContent = new Map()
     #children = new Map()
     #refCount = new Map()
-    allowScript = false
+    // resources whose cached copy is the untransformed one made to break an
+    // import loop (a stylesheet that imports itself), not the real resource
+    #loopCopies = new Set()
     eventTarget = new EventTarget()
-    constructor({ loadText, loadBlob, resources }) {
+    constructor({ loadText, loadBlob, resources, entries }) {
         this.loadText = loadText
         this.loadBlob = loadBlob
         this.manifest = resources.manifest
         this.assets = resources.manifest
+        this.entries = entries
         // needed only when replacing in (X)HTML w/o parsing (see below)
         //.filter(({ mediaType }) => ![MIME.XHTML, MIME.HTML].includes(mediaType))
     }
-    async createURL(href, data, type, parent) {
+    async createURL(href, data, type, parent, loopCopy = false) {
         if (!data) return ''
         const detail = { data, type }
         Object.defineProperty(detail, 'name', { value: href }) // readonly
@@ -727,9 +957,22 @@ class Loader {
         this.eventTarget.dispatchEvent(event)
         const newData = await event.detail.data
         const newType = await event.detail.type
+        // Another load of the same resource finished first: two sections
+        // that link one stylesheet, loaded at once. Keep that copy and count
+        // this parent on it. A second entry would set the count back to 1,
+        // and unloading either section would then revoke the stylesheet the
+        // other still shows. A copy that only broke an import loop is
+        // replaced, as before.
+        if (this.#cache.has(href) && !this.#loopCopies.has(href))
+            return this.ref(href, parent)
+        if (loopCopy) this.#loopCopies.add(href)
+        else this.#loopCopies.delete(href)
         const url = URL.createObjectURL(new Blob([newData], { type: newType }))
         this.#cache.set(href, url)
         this.#refCount.set(href, 1)
+        if (newType === MIME.XHTML || newType === MIME.HTML) {
+            this.#cacheXHTMLContent.set(url, {href, type: newType, data: newData})
+        }
         if (parent) {
             const childList = this.#children.get(parent)
             if (childList) childList.push(href)
@@ -738,6 +981,19 @@ class Loader {
         return url
     }
     ref(href, parent) {
+        // A top-level load -- a view opening a section -- has no parent
+        // document to hang the reference on, and is released by exactly one
+        // `unloadItem`, so it must always be counted. Recording it under an
+        // absent parent instead put every top-level load in the book into one
+        // shared `#children` bucket that nothing ever cleared, so the second
+        // view to open an already-loaded section (a footnote popup, which
+        // opens another view on the same book) skipped its increment yet still
+        // decremented on close. The count underflowed to zero and revoked the
+        // section along with its images while a view was still showing them.
+        if (!parent) {
+            this.#refCount.set(href, this.#refCount.get(href) + 1)
+            return this.#cache.get(href)
+        }
         const childList = this.#children.get(parent)
         if (!childList?.includes(href)) {
             this.#refCount.set(href, this.#refCount.get(href) + 1)
@@ -753,9 +1009,12 @@ class Loader {
         //console.log(`unreferencing ${href}, now ${count}`)
         if (count < 1) {
             //console.log(`unloading ${href}`)
-            URL.revokeObjectURL(this.#cache.get(href))
+            const url = this.#cache.get(href)
+            URL.revokeObjectURL(url)
             this.#cache.delete(href)
+            this.#cacheXHTMLContent.delete(url)
             this.#refCount.delete(href)
+            this.#loopCopies.delete(href)
             // unref children
             const childList = this.#children.get(href)
             if (childList) while (childList.length) this.unref(childList.pop())
@@ -768,7 +1027,12 @@ class Loader {
         const { href, mediaType } = item
 
         const isScript = MIME.JS.test(item.mediaType)
-        if (isScript && !this.allowScript) return null
+        const detail = { type: mediaType, href, isScript, allow: true}
+        const event = new CustomEvent('load', { detail })
+        this.eventTarget.dispatchEvent(event)
+        const { allow, url } = await event.detail
+        if (!allow) return null
+        if (url !== undefined) return url
 
         const parent = parents.at(-1)
         if (this.#cache.has(href)) return this.ref(href, parent)
@@ -780,13 +1044,70 @@ class Loader {
         if (shouldReplace) return this.loadReplaced(item, parents)
         // NOTE: this can be replaced with `Promise.try()`
         const tryLoadBlob = Promise.resolve().then(() => this.loadBlob(href))
-        return this.createURL(href, tryLoadBlob, mediaType, parent)
+        return this.createURL(href, tryLoadBlob, mediaType, parent, parents.includes(href))
+    }
+    async loadItemXHTMLContent(item, parents = []) {
+        // Callers read the source of a section they have just loaded (the
+        // renderer pairs `section.load()` with `section.loadContent()`), and
+        // there is no matching unload for this call, so reuse the reference
+        // they already hold rather than taking one that is never released.
+        const url = this.#cache.get(item?.href) ?? await this.loadItem(item, parents)
+        if (url) return this.#cacheXHTMLContent.get(url)?.data
+    }
+    tryImageEntryItem(path) {
+        if (!IMAGE_EXTENSIONS.some(ext => path.toLowerCase().endsWith(`.${ext}`))) {
+            return null
+        }
+        if (!this.entries.get(path)) {
+            return null
+        }
+        return {
+            href: path,
+            mediaType: getImageMediaType(path),
+        }
+    }
+    tryFontEntryItem(path) {
+        if (!FONT_EXTENSIONS.some(ext => path.toLowerCase().endsWith(`.${ext}`))) {
+            return null
+        }
+        if (this.entries.get(path)) {
+            return {
+                href: path,
+                mediaType: getFontMediaType(path),
+            }
+        }
+        return {
+            href: `fonts/${path.split('/').pop()}`,
+            mediaType: getFontMediaType(path),
+        }
+    }
+    // Builders like epubBuilder (cnepub) ship audio and video in the container
+    // but never declare them in the manifest, the same way they leave out the
+    // illustrations. A relative href can't resolve against the section's
+    // `blob:` URL, so the media element would otherwise end up with no source.
+    tryAudioVideoEntryItem(path) {
+        if (!AUDIO_VIDEO_EXTENSIONS.some(ext => path.toLowerCase().endsWith(`.${ext}`))) {
+            return null
+        }
+        if (!this.entries.get(path)) {
+            return null
+        }
+        return {
+            href: path,
+            mediaType: getAudioVideoMediaType(path),
+        }
     }
     async loadHref(href, base, parents = []) {
         if (isExternal(href)) return href
         const path = resolveURL(href, base)
-        const item = this.manifest.find(item => item.href === path)
-        if (!item) return href
+        let item = this.manifest.find(item => item.href === path)
+        if (!item) {
+            item = this.tryImageEntryItem(path) ?? this.tryFontEntryItem(path)
+                ?? this.tryAudioVideoEntryItem(path)
+            if (!item) {
+                return href
+            }
+        }
         return this.loadItem(item, parents.concat(base))
     }
     async loadReplaced(item, parents = []) {
@@ -811,14 +1132,10 @@ class Loader {
 
         // parse and replace in HTML
         if ([MIME.XHTML, MIME.HTML, MIME.SVG].includes(mediaType)) {
-            let doc = new DOMParser().parseFromString(str, mediaType)
-            // change to HTML if it's not valid XHTML
-            if (mediaType === MIME.XHTML && (doc.querySelector('parsererror')
-            || !doc.documentElement?.namespaceURI)) {
-                console.warn(doc.querySelector('parsererror')?.innerText ?? 'Invalid XHTML')
-                item.mediaType = MIME.HTML
-                doc = new DOMParser().parseFromString(str, item.mediaType)
-            }
+            const parsed = parseContentDocument(new DOMParser(), str, mediaType)
+            const doc = parsed.doc
+            // it's now HTML if it wasn't valid XHTML even after repair
+            item.mediaType = parsed.mediaType
             // replace hrefs in XML processing instructions
             // this is mainly for SVGs that use xml-stylesheet
             if ([MIME.XHTML, MIME.SVG].includes(item.mediaType)) {
@@ -835,24 +1152,41 @@ class Loader {
                     child = child.nextSibling
                 }
             }
+            // Duokan packs a taller `~slim` variant beside an image
+            // (`cover~slim.jpg` next to `cover.jpg`) for tall phone screens;
+            // expose it so the paginator can swap it in for a full-page cover
+            // (readest/readest#6513)
+            await mapBounded([...doc.querySelectorAll('img[src]')], async el => {
+                const slim = el.getAttribute('src').replace(/(\.\w+)$/, '~slim$1')
+                const url = await this.loadHref(slim, href, parents)
+                if (url !== slim) el.setAttribute('data-duokan-slim-src', url)
+            })
             // replace hrefs (excluding anchors)
-            // TODO: srcset?
             const replace = async (el, attr) => el.setAttribute(attr,
                 await this.loadHref(el.getAttribute(attr), href, parents))
-            for (const el of doc.querySelectorAll('link[href]')) await replace(el, 'href')
-            for (const el of doc.querySelectorAll('[src]')) await replace(el, 'src')
-            for (const el of doc.querySelectorAll('[poster]')) await replace(el, 'poster')
-            for (const el of doc.querySelectorAll('object[data]')) await replace(el, 'data')
-            for (const el of doc.querySelectorAll('[*|href]:not([href])'))
-                el.setAttributeNS(NS.XLINK, 'href', await this.loadHref(
-                    el.getAttributeNS(NS.XLINK, 'href'), href, parents))
+            const attrTasks = [
+                [...doc.querySelectorAll('link[href]')].map(el => [el, 'href']),
+                [...doc.querySelectorAll('[src]')].map(el => [el, 'src']),
+                [...doc.querySelectorAll('[poster]')].map(el => [el, 'poster']),
+                [...doc.querySelectorAll('object[data]')].map(el => [el, 'data']),
+            ].flat()
+            await mapBounded(attrTasks, ([el, attr]) => replace(el, attr))
+            await mapBounded([...doc.querySelectorAll('[*|href]:not([href])')],
+                async el => el.setAttributeNS(NS.XLINK, 'href', await this.loadHref(
+                    el.getAttributeNS(NS.XLINK, 'href'), href, parents)))
+            await mapBounded([...doc.querySelectorAll('[srcset]')],
+                async el => el.setAttribute('srcset', await replaceSeries(el.getAttribute('srcset'),
+                    /(\s*)(.+?)\s*((?:\s[\d.]+[wx])+\s*(?:,|$)|,\s+|$)/g,
+                    (_, p1, p2, p3) => this.loadHref(p2, href, parents)
+                        .then(p2 => `${p1}${p2}${p3}`))))
             // replace inline styles
-            for (const el of doc.querySelectorAll('style'))
+            await mapBounded([...doc.querySelectorAll('style')], async el => {
                 if (el.textContent) el.textContent =
                     await this.replaceCSS(el.textContent, href, parents)
-            for (const el of doc.querySelectorAll('[style]'))
-                el.setAttribute('style',
-                    await this.replaceCSS(el.getAttribute('style'), href, parents))
+            })
+            await mapBounded([...doc.querySelectorAll('[style]')],
+                async el => el.setAttribute('style',
+                    await this.replaceCSS(el.getAttribute('style'), href, parents)))
             // TODO: replace inline scripts? probably not worth the trouble
             const result = new XMLSerializer().serializeToString(doc)
             return this.createURL(href, result, item.mediaType, parent)
@@ -912,7 +1246,8 @@ const getPageSpread = properties => {
             return 'left'
         if (p === 'page-spread-right' || p === 'rendition:page-spread-right')
             return 'right'
-        if (p === 'rendition:page-spread-center') return 'center'
+        if (p === 'page-spread-center' || p === 'rendition:page-spread-center')
+            return 'center'
     }
 }
 
@@ -924,11 +1259,33 @@ const getDisplayOptions = doc => {
     }
 }
 
+// Some EPUBs ship an OPF/NCX/nav doc that isn't well-formed XML: either named
+// HTML entities that XML doesn't predefine (`&nbsp;` …), or — worse — a bare
+// `&` that was never escaped (e.g. a hand-built manifest id like
+// `id="Search_&_Rescue"`). A strict XML parser rejects both, failing the whole
+// import. Map the known named entities to numeric refs, then escape any
+// remaining `&` that doesn't begin a valid character/entity reference so the
+// document parses instead.
+const xmlNamedEntities = {
+    nbsp: '&#160;', mdash: '&#8212;', ndash: '&#8211;',
+    ldquo: '&#8220;', rdquo: '&#8221;', lsquo: '&#8216;', rsquo: '&#8217;',
+    hellip: '&#8230;', copy: '&#169;', reg: '&#174;', trade: '&#8482;',
+    bull: '&#8226;', middot: '&#183;',
+}
+const sanitizeXMLEntities = str => str
+    .replace(/&([a-z]+);/gi, (match, entity) =>
+        xmlNamedEntities[entity.toLowerCase()] ?? match)
+    .replace(/&(?!#\d+;|#x[0-9a-f]+;|[a-z][a-z0-9]*;)/gi, '&amp;')
+
 export class EPUB {
     parser = new DOMParser()
     #loader
     #encryption
-    constructor({ loadText, loadBlob, getSize, sha1 }) {
+    constructor({ entries, loadText, loadBlob, getSize, sha1 }) {
+        this.entries = entries.reduce((map, entry) => {
+            map.set(entry.filename, entry)
+            return map
+        }, new Map())
         this.loadText = loadText
         this.loadBlob = loadBlob
         this.getSize = getSize
@@ -937,11 +1294,21 @@ export class EPUB {
     async #loadXML(uri) {
         const str = await this.loadText(uri)
         if (!str) return null
-        const doc = this.parser.parseFromString(str, MIME.XML)
+        const sanitized = sanitizeXMLEntities(str)
+        const doc = this.parser.parseFromString(sanitized, MIME.XML)
         if (doc.querySelector('parsererror'))
             throw new Error(`XML parsing error: ${uri}
 ${doc.querySelector('parsererror').innerText}`)
         return doc
+    }
+    // for optional files: one that fails to parse is skipped, not fatal
+    async #loadOptionalXML(uri) {
+        try {
+            return await this.#loadXML(uri)
+        } catch (e) {
+            console.warn(e)
+            return null
+        }
     }
     async init() {
         const $container = await this.#loadXML('META-INF/container.xml')
@@ -969,6 +1336,7 @@ ${doc.querySelector('parsererror').innerText}`)
             loadBlob: uri => Promise.resolve(this.loadBlob(uri))
                 .then(this.#encryption.getDecoder(uri)),
             resources: this.resources,
+            entries: this.entries,
         })
         this.transformTarget = this.#loader.eventTarget
         this.sections = this.resources.spine.map((spineItem, index) => {
@@ -982,10 +1350,18 @@ ${doc.querySelector('parsererror').innerText}`)
                 id: item.href,
                 load: () => this.#loader.loadItem(item),
                 unload: () => this.#loader.unloadItem(item),
+                loadText: () => this.#loader.loadText(item.href),
+                loadContent: () => this.#loader.loadItemXHTMLContent(item),
+                // Load a resource a script references after the section was
+                // rendered (a <video src> built on click); `loadReplaced` only
+                // saw what was in the markup. The section is its parent, so it
+                // is released together with the section.
+                loadHref: href => this.#loader.loadHref(href, item.href),
                 createDocument: () => this.loadDocument(item),
                 size: this.getSize(item.href),
                 cfi: this.resources.cfis[index],
                 linear,
+                spineProperties: properties,
                 pageSpread: getPageSpread(properties),
                 resolveHref: href => resolveURL(href, item.href),
                 mediaOverlay: item.mediaOverlay
@@ -1003,7 +1379,14 @@ ${doc.querySelector('parsererror').innerText}`)
         } catch(e) {
             console.warn(e)
         }
-        if (!this.toc && ncxPath) try {
+        // Some publishers ship an EPUB3 nav doc whose <li>s contain only
+        // plain text (no <a href>). parseNav returns a non-empty array, so
+        // the original check `if (!this.toc)` would skip the NCX fallback
+        // and the reader ends up with an unusable empty TOC. Detect this
+        // case by recursively checking whether any item has a real href.
+        const hasNavigableHref = items => Array.isArray(items) && items.some(
+            it => (it && (it.href || hasNavigableHref(it.subitems))))
+        if (!hasNavigableHref(this.toc) && ncxPath) try {
             const resolve = url => resolveURL(url, ncxPath)
             const ncx = parseNCX(await this.#loadXML(ncxPath), resolve)
             this.toc = ncx.toc
@@ -1011,6 +1394,7 @@ ${doc.querySelector('parsererror').innerText}`)
         } catch(e) {
             console.warn(e)
         }
+
         this.landmarks ??= this.resources.guide
 
         const { metadata, rendition, media } = getMetadata(opf)
@@ -1019,8 +1403,8 @@ ${doc.querySelector('parsererror').innerText}`)
         this.media = media
         this.dir = this.resources.pageProgressionDirection
         const displayOptions = getDisplayOptions(
-            await this.#loadXML('META-INF/com.apple.ibooks.display-options.xml')
-            ?? await this.#loadXML('META-INF/com.kobobooks.display-options.xml'))
+            await this.#loadOptionalXML('META-INF/com.apple.ibooks.display-options.xml')
+            ?? await this.#loadOptionalXML('META-INF/com.kobobooks.display-options.xml'))
         if (displayOptions) {
             if (displayOptions.fixedLayout === 'true')
                 this.rendition.layout ??= 'pre-paginated'
@@ -1028,11 +1412,20 @@ ${doc.querySelector('parsererror').innerText}`)
                 .find(section => section.linear !== 'no').pageSpread ??=
                     this.dir === 'rtl' ? 'left' : 'right'
         }
+        // A reflowable book's cover page has a spread to itself, centred, as a
+        // printed cover does, unless its spine item places it (readest#6676)
+        const first = this.sections.find(section => section.linear !== 'no')
+        const coverHref = [...this.landmarks ?? [], ...this.resources.guide ?? []]
+            .find(item => item.type?.includes('cover'))?.href?.split('#')[0]
+        if (this.rendition?.layout !== 'pre-paginated' && first && !first.pageSpread
+            && (first.id === coverHref || /cover/i.test(first.id.split('/').pop())))
+            first.pageSpread = 'center'
         return this
     }
     async loadDocument(item) {
-        const str = await this.loadText(item.href)
-        return this.parser.parseFromString(str, item.mediaType)
+        // a spine item missing from the archive loads as an empty document
+        const str = await this.loadText(item.href) ?? ''
+        return parseContentDocument(this.parser, str, item.mediaType).doc
     }
     getMediaOverlay() {
         return new MediaOverlay(this, this.#loadXML.bind(this))
@@ -1060,9 +1453,17 @@ ${doc.querySelector('parsererror').innerText}`)
     }
     async getCover() {
         const cover = this.resources?.cover
-        return cover?.href
-            ? new Blob([await this.loadBlob(cover.href)], { type: cover.mediaType })
-            : null
+        if (cover?.href) return new Blob([await this.loadBlob(cover.href)],
+            { type: cover.mediaType })
+        // Fall back to a cover-named container entry. Some EPUBs ship the
+        // cover image without ever declaring it (no `cover-image` property,
+        // no `<meta name="cover">` target, no manifest item), which leaves
+        // every manifest-driven lookup above empty even though the image is
+        // sitting right there in the zip.
+        const href = findUndeclaredCover(this.entries.keys())
+        if (!href) return null
+        const blob = await this.loadBlob(href)
+        return blob ? new Blob([blob], { type: getImageMediaType(href) }) : null
     }
     async getCalibreBookmarks() {
         const txt = await this.loadText('META-INF/calibre_bookmarks.txt')
@@ -1075,4 +1476,25 @@ ${doc.querySelector('parsererror').innerText}`)
     destroy() {
         this.#loader?.destroy()
     }
+}
+
+// Standalone OPF metadata extractor.
+//
+// Exposed so callers that already have the OPF bytes in hand (e.g. a
+// platform-native pre-parser that read the zip on a faster runtime)
+// can derive `Book.metadata` without driving the full `EPUB.init()` —
+// which would force `@zip.js/zip.js` to scan the central directory
+// and inflate nav.xhtml/ncx the importer never reads. The output
+// shape is identical to what `EPUB.init()` would produce, so the
+// import-path BookDoc and the reader-path BookDoc remain byte-stable
+// across `Book.metadata.identifier`, title, contributors, refines
+// chains, ONIX5, and `belongs-to-collection`.
+//
+// Two entry points to fit different callers:
+//   - `getEpubMetadata(opfDoc)`        — already-parsed OPF Document
+//   - `parseEpubMetadataFromXML(xml)`  — raw OPF XML string
+export const getEpubMetadata = opf => getMetadata(opf)
+export const parseEpubMetadataFromXML = xml => {
+    const opf = new DOMParser().parseFromString(sanitizeXMLEntities(xml), 'application/xml')
+    return getMetadata(opf)
 }

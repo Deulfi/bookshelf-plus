@@ -1,123 +1,115 @@
 # foliate-js in Bookshelf
 
-This folder is a copy of **[readest/foliate-js](https://github.com/readest/foliate-js)**, Readest's
-fork of [johnfactotum/foliate-js](https://github.com/johnfactotum/foliate-js) (MIT, see
-`LICENSE.txt`). Bookshelf never edits these files: all reader code that talks to foliate is in
-`../reader/engine.js`, and our workarounds live there too. Replace the folder as a whole when
-updating, but keep `LICENSE.txt` and this file.
+This folder is an unedited copy of
+**[readest/foliate-js](https://github.com/readest/foliate-js)**, Readest's fork of
+[johnfactotum/foliate-js](https://github.com/johnfactotum/foliate-js) (MIT, see `LICENSE.txt`).
+Never edit these files. The reader code that talks to foliate is in `../reader/engine.js`, the
+layout in `../reader/style.js`, and our workarounds live there too.
 
 ## Which version this is
 
-Not one commit of either repository, as far as can be told today. Checked on 2026-11-12 by
-comparing every file with the full history of both repositories:
+Commit **`4282f94c61c05c292edeec7551f7e1f234c72e15`** (2026-11-26), the one in Readest v0.12.26.
 
-- **Base:** upstream `052123b` (2025-03-29, "Add an EventTarget for transforming the book") plus
-  Readest's own patches from that time (spring 2025). Readest keeps its patches as commits it
-  rebases onto upstream, so the exact snapshot is no longer in its history.
-- **Identical to a Readest version:** `epubcfi.js`, `fb2.js`, `fixed-layout.js`, `mobi.js`,
-  `overlayer.js` (Readest's `f087826` patch set), `progress.js`, `search.js`, `vendor/fflate.js`.
-  All of them existed together only between 2025-03-12 and 2025-05-13.
-- **Small differences** (lines changed against the closest version): `view.js` 13 (no PDF
-  support: `isPDF` and the `pdf.js` import are gone), `paginator.js` 89, `comic-book.js` 22,
-  `tts.js` 23, `epub.js` 6, `text-walker.js` 1, `vendor/zip.js` 1. Whether those come from
-  Readest or were trimmed before the copy reached Bookshelf (2026-11-09) is not recorded.
-- Not copied: `pdf.js` and `vendor/pdfjs/` (PDF isn't read in the browser, see
-  `READABLE_FORMATS` in `bookshelf/formats.py`), the UI and demo files (`reader.html`,
-  `reader.js`, `ui/`), and `opds.js`, `dict.js`, `footnotes.js`, `quote-image.js`,
-  `uri-template.js`.
-
-When you update, write the commit you copied here, e.g.
-`Readest 6f0faea (2026-11-12)`, so the next update can be diffed against it.
+Not copied, because the reader doesn't need them: `pdf.js` and `vendor/pdfjs/` (see
+`READABLE_FORMATS` in `bookshelf/formats.py`), `opds.js`, `dict.js`, `footnotes.js`,
+`quote-image.js`, `uri-template.js`, and the UI and demo files. foliate also imports
+`construct-style-sheets-polyfill` by its npm name: `reader_import_map` in
+`bookshelf/templating.py` makes that an empty module.
 
 ## Why Readest's fork, not upstream
 
-Keep updating from Readest. Our theme CSS (`../reader/style.js`) sets `--theme-bg-color`, which
-only Readest's `paginator.js` reads (`#replaceBackground`); upstream would lose the theme
-background behind the pages. Readest is also the more active of the two: upstream's last change
-was 2026-05-01, Readest has 568 commits with changes this week. foliate's README suggests a git
-submodule because there are no releases; a pinned copy with the commit noted here is simpler for
-us (no `submodules: true` in CI, no special Docker checkout, plain `git clone`).
+Our theme CSS sets `--theme-bg-color`, which only Readest's `paginator.js` reads: upstream would
+lose the theme's background behind the pages. Readest is also the more active of the two. A copy
+with its commit noted here is simpler for us than a git submodule (no `submodules: true` in CI, no
+special Docker checkout, plain `git clone`).
 
 ## Updating
 
-1. Copy the `.js` files listed above from a Readest checkout, plus any new module they import:
-   read the `import` lines of `view.js` and `paginator.js` (Readest's `paginator.js` now imports
-   `section-chunks.js`, see below). `reader_import_map` picks up new files automatically; restart
-   the dev server, because static file hashes are computed once. Expect a big jump: Readest's
-   `paginator.js` grew from 1,166 lines (ours) to 4,463, with 122 commits since our snapshot.
-2. Write the commit hash into "Which version this is".
-3. Check the foliate APIs `../reader/engine.js` uses. They are not a stable API:
-   `view.open/init/goTo/goToFraction/next/prev/getCFI/resolveCFI/getTOCItemOf`,
-   `view.search` (async generator of `{ progress }`, `{ subitems }` / `{ cfi, excerpt }` and
-   `'done'`), `view.clearSearch`, `view.deleteAnnotation` (which `clearSearch` calls for each match;
-   we replace it with a faster one), `renderer.getContents` (its `doc` and `overlayer.remove`),
-   `view.book`, `book.sections[i].createDocument/size/linear`,
-   `book.resolveHref` (its `anchor(doc)`), `renderer.goTo({ index, anchor })`,
-   `renderer.start/end/size/viewSize/scrolled`, `renderer.containerPosition` (get/set, used to
-   lower a search match on screen), `renderer.nextSection/prevSection/setStyles`, the
-   renderer's `scroll` event and the view's `relocate`, `load` and `link` events (`link` marks
-   a jump for the go back / go forward history).
-4. Run `node --test "tests/js/*.test.mjs"`, then test in the browser:
-   scroll and page mode, chapter auto-advance at the end of a chapter, themes (the page
-   background must follow the theme), opening at a saved KOReader XPointer, a sync conflict
-   dialog, and its chapter label on a book with several chapters per file (see below).
+Take the commit that the newest Readest *release* uses, not the newest one: the fork gets about 40
+commits a week.
 
-## Not copied on purpose: `section-chunks.js`
+1. Find it: the folder `packages/foliate-js` in readest/readest, at the tag of the release, links
+   to the commit.
+2. Replace the `.js` files here with the ones of that commit, and add any new module they import.
+   Keep `LICENSE.txt` and this file, and write the commit above.
+3. Run `pytest tests/test_reader_browser.py` and `node --test "tests/js/*.test.mjs"`. Fix what
+   fails in `../reader/`. Restart the dev server after each change: the hashes of static files are
+   computed once.
+4. Read what foliate dropped: `git diff -w bookshelf/static/js/foliate | grep '^-'`. A job that
+   it no longer does goes missing without an error, like the conversion of `vw` in 2026-12.
+5. Compare a few real books with the old version, in scroll and page mode, on a wide and on a
+   phone-sized window. The tests don't cover AZW3 files, Firefox, or a finger on a real phone.
 
-Readest added it on 2026-10-09 (`1a8bd29`, readest/foliate-js#126, marked as a prototype). The
-paginator renders any spine file bigger than 512 KB as separate chunk documents of about 256 KB,
-because Chromium and WebKit can't lay out and paint one huge file in page (multi-column) mode:
-the cases were a 20 MB concordance and a whole novel in one 600 KB file. Chunks keep element
-indices identical to the full file, so CFIs still match, and the paginator maps them back to
-spine indices at its public edges.
+## What our code uses
 
-We don't need it. Our `paginator.js` predates it and doesn't import it, and our books don't
-have files that big. Checked on 2026-11-12: of 63 EPUBs in the test library, the largest single
-file is 230 KB. Web novels come as many small files: *Since The Red Moon Appeared* has 929, the
-largest 117 KB. Images don't count: the limit is on a file's HTML markup, and images are separate
-resources (a 207 MB manga-style EPUB in the test library is 204 MB of images and 667 XHTML files
-of at most 19 KB). The reader does offer page mode, the case it targets, so a book with one
-huge file would be slow there. It only arrives with a `paginator.js` update, and then it must be copied along, since
-that `paginator.js` imports it. After such an update, re-check the `engine.js` code that reads
-`renderer.start/end/size/viewSize` and calls `renderer.goTo({ index, anchor })`: with chunks,
-the paginator's internal `index` is a chunk, translated back to a spine index only at its
-public methods and events.
+None of this is a stable API.
+
+- **`view.js`:** `makeBook`; `view.open/init/goTo/goToFraction/next/prev/getCFI/resolveCFI`,
+  `view.getTOCItemOf`, `view.book`, `view.renderer`, `view.isFixedLayout`; `view.search` (async
+  generator of `{ progress }`, `{ subitems }` / `{ cfi, excerpt }` and `'done'`),
+  `view.clearSearch`, `view.deleteAnnotation`; the events `relocate`, `load` and `link` (a jump for
+  the go back / go forward history).
+- **The book:** `sections[i].createDocument/size/linear/pageSpread/loadContent`, `resolveHref` (its
+  `anchor(doc)`), `rendition.layout`, and the events `load` and `data` of `transformTarget`.
+- **The renderer:** `getContents` (`index`, `doc`, `overlayer.remove`), `goTo({ index, anchor })`,
+  `start/end/size/viewSize/scrolled/columnCount`, `containerPosition` (get and set),
+  `nextSection/prevSection/setStyles`, the events `scroll` and `relocate` (`index`, `fraction`,
+  `size`), and the attributes in `rendererAttributes` (`../reader/style.js`) plus `animated`.
+- **In the page:** the CSS variable `--theme-bg-color` on `<html>`.
 
 ## Known quirks
 
-- **`CFI.fromRange` drops offsets on element containers.** `nodeToParts` keeps an offset only for
-  text, so a range point between an element's children, `(element, i)`, becomes the element
-  itself and reads back as its start. Effect for us: asking `view.getTOCItemOf` for the chapter
-  of an XPointer (which names a block such as a `<p>`) gave the *previous* chapter whenever that
-  block holds the chapter's anchor (a heading's `<span id>`), because the anchor then lies after
-  the point. Tested on *Black Blood Brother* (39 chapters in 5 files): p[623] gave chapter 34
-  instead of 35, p[1109] gave 38 instead of 39, and every position inside a chapter was right.
-  Our fix is `blockEnd()` in `../reader/engine.js`: it puts the range at the end of the block's
-  last text node, where the CFI keeps its offset.
-  Readest found the same root cause (commit `ac528ac`, 2026-10-03, readest/readest#6578), but its
-  fix (`endInsideChild`) only moves the *end* of a non-collapsed range into a child. Collapsed
-  ranges and range starts, which is our case, behave as before, so `blockEnd()` is needed with
-  either fork. If foliate ever fixes the start too, `blockEnd()` stays harmless.
+What foliate does, and where our code works around it.
+
+- **Pages would be parsed as HTML.** With `section.loadContent` the paginator loads a page as
+  `srcdoc`, which browsers read as HTML, not XHTML. That adds and moves elements (a `<tbody>`, a
+  list out of its paragraph), and KOReader finds a position by its path of elements. `Engine.open`
+  deletes `loadContent`, so pages load from blob: URLs. That also turns off `section-chunks.js`,
+  which splits files over 512 KB because browsers are slow with them in page mode. The largest file
+  in the 61 EPUBs of the test library has 229 KB.
+- **Viewport units.** The frame of a page is as wide as all pages of the chapter, so `100vw` in a
+  book's style sheet would make it grow. `viewportToPx` replaces `vw` and `vh`.
+- **A chapter can start in the empty column beside the end of the last one.** `pageSpread` is set
+  to `center` for every section, which gives it whole pages. (`left` and `right` break page turns.)
+  foliate then moves a chapter of one column to the middle with a transform on `<html>`, which
+  `bookCSS` cancels.
+- **Layout attributes.** They take px, only `gap` takes %. Each change lays the chapter out again.
+  Set `flow` before `no-continuous-scroll`. In scroll mode the side padding is half the margin, the
+  scroll area is at most `max-inline-size` × `max-column-count` wide, and a place it goes to lands
+  3 px below the top margin. In vertical (Japanese) books there is one row more than
+  `max-column-count`, and the margins above and below count one and a half times.
+- **Pictures** get a `max-height` in their own style, `!important` and in scroll mode too, which no
+  style sheet can change. `limitPictures` does.
+- **Page numbers** count columns, and of two comic pages side by side foliate names the one the last
+  page turn went to. `#count` turns that into whole pages and the second comic page.
+- **The chapter in scroll mode** changes while its heading is still a margin below the screen.
+  `#chapterOf` steps back.
+- **A page follows the finger** only with the attribute `animated`, which also makes every other
+  page turn slide. `#followFinger` sets it during a touch.
+- **The paginator scrolls back to its anchor.** After a jump it goes to the target again whenever
+  the chapter is laid out again (fonts loading, its ResizeObserver), until another scroll has come
+  to rest for 250 ms. `Engine.goToMatch` waits for the layout to settle, moves the view, and does
+  so again after the rest.
+- **Removing search marks** is slow: `clearSearch` calls `deleteAnnotation` for each match, which
+  looks up its place in the book again. We replace it.
+- **The end of a block can read back as its start.** `CFI.fromRange` keeps an offset only in text.
+  It moves a point between two elements into one of them, but beside a comment the CFI names the
+  whole block. `view.getTOCItemOf` then gives the *previous* chapter when the block holds the
+  chapter's anchor (a heading's `<span id>`). XPointers name blocks, so `blockEnd()` takes the end
+  of the block's last text.
 - **`view.getTOCItemOf(target)`** takes what `resolveNavigation` understands (a CFI, an href, a
   fraction or a section index), not KOReader XPointers. Convert first, as `chapterLabelOf` does.
-- **The paginator scrolls back to its anchor.** After a jump the paginator keeps the target as
-  `#anchor` and scrolls to it again on every re-layout (`expand()` after fonts load, its
-  ResizeObserver). It also ignores the first scroll after a jump (`#justAnchored`), so moving
-  the view right after `goTo` is undone by the next re-layout. `Engine.goToMatch` in
-  `../reader/engine.js` waits for the layout to settle, moves the view, then makes one more
-  1px scroll after the paginator's 250 ms debounce: that one counts, and the anchor becomes
-  what is on screen.
 
 ## Scripts in books are blocked outside the vendored copy
 
-foliate sandboxes book pages with `allow-same-origin allow-scripts` and loads them from blob: URLs of
-our origin, and its loader only drops script *files*: inline `<script>`, `on*=` handlers and
-`javascript:` links would run as the signed-in user. The reader page is therefore sent with a
-`Content-Security-Policy` header (`_render_reader` in `routers/reader.py`), which blob: pages inherit:
-it covers every format. As a second layer for EPUBs, `reader/engine.js` (`blockScripts`)
-listens to the loader's `data` event and puts a `Content-Security-Policy` meta tag
-(`script-src 'none'; object-src 'none'`) first in every HTML/XHTML page, and strips scripts and
-`on*` attributes from SVG pages. When updating foliate, check that the `transformTarget` `data`
-event still exists and still sees page text before it becomes a blob. To test: upload an EPUB and
-a MOBI whose page has an inline script and an `onerror` handler that set `window.top.x`, open it in the reader,
-and check that `window.x` stays undefined (the console logs CSP violations).
+foliate sandboxes book pages with `allow-same-origin allow-scripts` and loads them from blob: URLs
+of our origin: inline `<script>`, `on*=` handlers and `javascript:` links would run as the signed-in
+user. The reader page is therefore sent with a `Content-Security-Policy` header (`_render_reader` in
+`routers/reader.py`), which blob: pages inherit: it covers every format. As a second layer for
+EPUBs, `../reader/engine.js` listens to the loader's events. On `load` it refuses script files. On
+`data`, `blockScripts` puts a `Content-Security-Policy` meta tag (`script-src 'none'; object-src
+'none'`) first in every HTML/XHTML page, and strips scripts and `on*` attributes from SVG pages.
+When updating foliate, check that `data` still sees the text of a page before it becomes a blob.
+`test_books_run_no_scripts` tries an EPUB. For a MOBI, open one whose page has an inline script and
+an `onerror` handler that set `window.top.x`, and check that `window.x` stays undefined (the console
+logs CSP violations).

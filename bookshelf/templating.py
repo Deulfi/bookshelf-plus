@@ -145,13 +145,16 @@ def static_url(path: str) -> str:
 def reader_import_map() -> dict[str, dict[str, str]]:
     """Map every browser reader module (ours and the vendored foliate-js ones they import) to
     its content-hashed URL. Modules imported by other modules are then cached for good and
-    still fetched again after an update, just like the entry point."""
+    still fetched again after an update, just like the entry point. foliate also imports a
+    polyfill by its npm name, which no browser that knows import maps needs: it gets an empty
+    module."""
     paths = sorted(
         p.relative_to(STATIC_DIR).as_posix()
         for folder in ("reader", "foliate")
         for p in (STATIC_DIR / "js" / folder).rglob("*.js")
     )
-    return {"imports": {f"/static/{path}": static_url(path) for path in paths}}
+    imports = {f"/static/{path}": static_url(path) for path in paths}
+    return {"imports": imports | {"construct-style-sheets-polyfill": "data:text/javascript,"}}
 
 
 templates = Jinja2Templates(directory=TEMPLATES_DIR)

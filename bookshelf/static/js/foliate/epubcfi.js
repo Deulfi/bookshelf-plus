@@ -129,14 +129,14 @@ const toInnerString = parsed => parsed.parent
     ? [parsed.parent, parsed.start, parsed.end].map(toInnerString).join(',')
     : parsed.map(parts => parts.map(partToString).join('')).join('!')
 
-const toString = parsed => wrap(toInnerString(parsed))
+export const toString = parsed => wrap(toInnerString(parsed))
 
 export const collapse = (x, toEnd) => typeof x === 'string'
     ? toString(collapse(parse(x), toEnd))
     : x.parent ? concatArrays(x.parent, x[toEnd ? 'end' : 'start']) : x
 
 // create range CFI from two CFIs
-const buildRange = (from, to) => {
+export const buildRange = (from, to) => {
     if (typeof from === 'string') from = parse(from)
     if (typeof to === 'string') to = parse(to)
     from = collapse(from)
@@ -185,13 +185,32 @@ export const compare = (a, b) => {
     return 0
 }
 
-const isTextNode = ({ nodeType }) => nodeType === 3 || nodeType === 4
-const isElementNode = ({ nodeType }) => nodeType === 1
+const isTextNode = node => node?.nodeType === 3 || node?.nodeType === 4
+const isElementNode = node => node?.nodeType === 1
+// cfi-inert: the node AND its subtree are invisible to CFI (e.g. injected a11y
+// skip-links). cfi-skip: only the node itself is invisible — its children are
+// hoisted into its parent, so they keep the indices they'd have without the
+// wrapper (e.g. a layout-only <div> that wraps a table/equation for scrolling).
+const isInertNode = (node) => node.hasAttribute?.('cfi-inert')
+const isSkipNode = (node) => node.hasAttribute?.('cfi-skip')
+
+// CFI-relevant children: text + elements, with cfi-inert nodes removed and
+// cfi-skip wrappers spliced out (their own children hoisted in place, recursively).
+// One pass without intermediate arrays: a single-file book can put tens of
+// thousands of elements under <body>, and every CFI step indexes its parent.
+const rawChildNodes = (node, nodes = []) => {
+    for (let child = node.firstChild; child; child = child.nextSibling) {
+        // "content other than element and character data is ignored"
+        if (!isTextNode(child) && !isElementNode(child)) continue
+        if (isInertNode(child)) continue
+        if (isSkipNode(child)) rawChildNodes(child, nodes)
+        else nodes.push(child)
+    }
+    return nodes
+}
 
 const getChildNodes = (node, filter) => {
-    const nodes = Array.from(node.childNodes)
-        // "content other than element and character data is ignored"
-        .filter(node => isTextNode(node) || isElementNode(node))
+    const nodes = rawChildNodes(node)
     return filter ? nodes.map(node => {
         const accept = filter(node)
         if (accept === NodeFilter.FILTER_REJECT) return null
@@ -206,27 +225,27 @@ const getChildNodes = (node, filter) => {
 // so multiple text nodes need to be combined, and nonexistent ones counted;
 // see "Step Reference to Child Element or Character Data (/)" in EPUB CFI spec
 const indexChildNodes = (node, filter) => {
-    const nodes = getChildNodes(node, filter)
-        .reduce((arr, node) => {
-            let last = arr[arr.length - 1]
-            if (!last) arr.push(node)
-            // "there is one chunk between each pair of child elements"
-            else if (isTextNode(node)) {
-                if (Array.isArray(last)) last.push(node)
-                else if (isTextNode(last)) arr[arr.length - 1] = [last, node]
-                else arr.push(node)
-            } else {
-                if (isElementNode(last)) arr.push(null, node)
-                else arr.push(node)
-            }
-            return arr
-        }, [])
+    const children = getChildNodes(node, filter)
+    // "'virtual' elements": "0 is a valid index"
+    const nodes = ['before']
     // "the first chunk is located before the first child element"
-    if (isElementNode(nodes[0])) nodes.unshift('first')
+    if (isElementNode(children[0])) nodes.push('first')
+    let last
+    for (const child of children) {
+        if (last === undefined) nodes.push(child)
+        // "there is one chunk between each pair of child elements"
+        else if (isTextNode(child)) {
+            if (Array.isArray(last)) last.push(child)
+            else if (isTextNode(last)) nodes[nodes.length - 1] = [last, child]
+            else nodes.push(child)
+        } else {
+            if (isElementNode(last)) nodes.push(null, child)
+            else nodes.push(child)
+        }
+        last = nodes[nodes.length - 1]
+    }
     // "the last chunk is located after the last child element"
-    if (isElementNode(nodes[nodes.length - 1])) nodes.push('last')
-    // "'virtual' elements"
-    nodes.unshift('before') // "0 is a valid index"
+    if (isElementNode(children[children.length - 1])) nodes.push('last')
     nodes.push('after') // "n+2 is a valid index"
     return nodes
 }
@@ -258,7 +277,13 @@ const partsToNode = (node, parts, filter) => {
 }
 
 const nodeToParts = (node, offset, filter) => {
-    const { parentNode, id } = node
+    const { id } = node
+    // A cfi-skip wrapper is invisible to CFI, so index this node within the
+    // wrapper's nearest non-skip ancestor — where rawChildNodes has hoisted it —
+    // rather than within the wrapper. Otherwise its index would be computed
+    // relative to the wrapper and not match the same node without the wrapper.
+    let parentNode = node.parentNode
+    while (parentNode && isSkipNode(parentNode)) parentNode = parentNode.parentNode
     const indexed = indexChildNodes(parentNode, filter)
     const index = indexed.findIndex(x =>
         Array.isArray(x) ? x.some(x => x === node) : x === node)
@@ -281,32 +306,77 @@ const nodeToParts = (node, offset, filter) => {
         .filter(x => x.index !== -1)
 }
 
+// nodeToParts keeps an offset only for text, so a boundary between an
+// element's children, (element, i), is written as the element and read back
+// as its start. As a range's end that drops everything before it: a selection
+// dragged past the last line of a PDF text layer ends after the layer's last
+// child and came back collapsed (readest/readest#6578). Move such an end into
+// the child before it, past any inert one (a spread spacer before a page
+// break, readest/readest#6873).
+const endInsideChild = (node, offset) => {
+    while (isElementNode(node) && offset > 0) {
+        const child = node.childNodes[offset - 1]
+        if (isInertNode(child)) {
+            offset--
+            continue
+        }
+        if (!(isTextNode(child) || isElementNode(child))) break
+        node = child
+        offset = isTextNode(child) ? child.nodeValue.length : child.childNodes.length
+    }
+    return [node, offset]
+}
+
+// The same for a range's start, which read back as the element's start pulls
+// in everything before it: WebKit reports a selection that starts right after
+// an inline element as (parent, i), and its highlight was drawn from the start
+// of the paragraph (readest/readest#7482). Move such a start to the start of
+// the child after it, or into the child before it when there is none. A start
+// at (element, 0) already reads back as itself. A cfi-skip wrapper has no step
+// of its own, so a start on one moves to the start of its first child.
+const startInsideChild = (node, offset) => {
+    if (!isElementNode(node) || offset === 0) return [node, offset]
+    const isContent = x => (isTextNode(x) || isElementNode(x)) && !isInertNode(x)
+    // past any inert child (a spread spacer before a page break)
+    let i = offset
+    while (node.childNodes[i] && isInertNode(node.childNodes[i])) i++
+    let next = node.childNodes[i]
+    if (!isContent(next)) return endInsideChild(node, offset)
+    while (isSkipNode(next) && isContent(next.firstChild)) next = next.firstChild
+    return [next, 0]
+}
+
 export const fromRange = (range, filter) => {
-    const { startContainer, startOffset, endContainer, endOffset } = range
-    const start = nodeToParts(startContainer, startOffset, filter)
+    const start = nodeToParts(...startInsideChild(range.startContainer, range.startOffset), filter)
     if (range.collapsed) return toString([start])
-    const end = nodeToParts(endContainer, endOffset, filter)
+    const end = nodeToParts(...endInsideChild(range.endContainer, range.endOffset), filter)
     return buildRange([start], [end])
 }
 
 export const toRange = (doc, parts, filter) => {
-    const startParts = collapse(parts)
-    const endParts = collapse(parts, true)
+    try {
+        const startParts = collapse(parts)
+        const endParts = collapse(parts, true)
 
-    const root = doc.documentElement
-    const start = partsToNode(root, startParts[0], filter)
-    const end = partsToNode(root, endParts[0], filter)
+        const root = doc.documentElement
+        const start = partsToNode(root, startParts[0], filter)
+        const end = partsToNode(root, endParts[0], filter)
 
-    const range = doc.createRange()
+        if (!start?.node || !end?.node) return null
 
-    if (start.before) range.setStartBefore(start.node)
-    else if (start.after) range.setStartAfter(start.node)
-    else range.setStart(start.node, start.offset)
+        const range = doc.createRange()
 
-    if (end.before) range.setEndBefore(end.node)
-    else if (end.after) range.setEndAfter(end.node)
-    else range.setEnd(end.node, end.offset)
-    return range
+        if (start.before) range.setStartBefore(start.node)
+        else if (start.after) range.setStartAfter(start.node)
+        else range.setStart(start.node, start.offset)
+
+        if (end.before) range.setEndBefore(end.node)
+        else if (end.after) range.setEndAfter(end.node)
+        else range.setEnd(end.node, end.offset)
+        return range
+    } catch {
+        return null
+    }
 }
 
 // faster way of getting CFIs for sorted elements in a single parent
