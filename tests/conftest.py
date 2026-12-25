@@ -24,8 +24,8 @@ def fast_bcrypt(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.fixture(autouse=True)
 def no_scan_at_start(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Or it would run ten seconds later, during whatever test is running then."""
-    monkeypatch.setattr(scanner, "START_DELAY", 3600)
+    """The scan timer never ends: it would run during later tests and keep its database open."""
+    monkeypatch.setattr(scanner.LibraryScanner, "start", lambda self: None)
 
 
 @pytest.fixture
@@ -85,11 +85,9 @@ def make_epub(
             f'<meta name="calibre:series_index" content="{series_index}"/>' if series_index else ""
         )
         series_meta = f'<meta name="calibre:series" content="{series}"/>{index_meta}'
-    cover_meta = '<meta name="cover" content="cover-img"/>' if with_cover else ""
+    cover_meta = '<meta name="cover" content="img-1"/>' if with_cover else ""
     cover_item = (
-        '<item id="cover-img" href="images/cover.png" media-type="image/png"/>'
-        if with_cover
-        else ""
+        '<item id="img-1" href="images/1.png" media-type="image/png"/>' if with_cover else ""
     )
     opf = f"""<?xml version="1.0" encoding="utf-8"?>
 <package xmlns="http://www.idpf.org/2007/opf" version="2.0" unique-identifier="id">
@@ -111,19 +109,24 @@ def make_epub(
     if with_cover:
         image = io.BytesIO()
         Image.new("RGB", (300, 450), (180, 40, 40)).save(image, "PNG")
-        contents["OEBPS/images/cover.png"] = image.getvalue()
+        contents["OEBPS/images/1.png"] = image.getvalue()
     return _epub(opf, contents)
 
 
 def make_chapter_epub(
-    title: str = "Chapter Test Book", chapters: int = 3, lines: int = 300, per_file: int = 1
+    title: str = "Chapter Test Book",
+    chapters: int = 3,
+    lines: int = 300,
+    per_file: int = 1,
+    marks: bool = False,
 ) -> bytes:
     """An EPUB with several long, well-formed XHTML chapters and an NCX table of contents,
     for exercising chapter navigation in the browser reader. With ``per_file`` > 1, several
     chapters share one file and the TOC points at anchors (``f1.xhtml#ch2``), like calibre
-    conversions that split by size."""
+    conversions that split by size. With ``marks`` those anchors are empty elements between the
+    paragraphs, like in books converted from Kindle files."""
     if per_file > 1:
-        return _anchored_epub(title, chapters, lines, per_file)
+        return _anchored_epub(title, chapters, lines, per_file, marks)
     items = "".join(
         f'<item id="ch{i}" href="ch{i}.xhtml" media-type="application/xhtml+xml"/>'
         for i in range(1, chapters + 1)
@@ -207,7 +210,7 @@ def make_epub3(chapters: int = 2, nav: str | None = "", ncx: bool = False) -> by
 <nav epub:type="toc"><h1>Contents{nav}</h1><ol>{links}</ol></nav></body></html>"""
     if ncx:
         nav_points = "".join(
-            f'<navPoint id="n{i}"><navLabel><text>Chapter {i}</text></navLabel>'
+            f'<navPoint id="n{i}"><navLabel><text>Chapter&nbsp;{i}</text></navLabel>'
             f'<content src="ch{i}.xhtml"/></navPoint>'
             for i in numbers
         )
@@ -218,7 +221,7 @@ def make_epub3(chapters: int = 2, nav: str | None = "", ncx: bool = False) -> by
     return _epub(opf, contents)
 
 
-def _anchored_epub(title: str, chapters: int, lines: int, per_file: int) -> bytes:
+def _anchored_epub(title: str, chapters: int, lines: int, per_file: int, marks: bool) -> bytes:
     files = [
         list(range(i, min(i + per_file, chapters + 1))) for i in range(1, chapters + 1, per_file)
     ]
@@ -247,11 +250,13 @@ def _anchored_epub(title: str, chapters: int, lines: int, per_file: int) -> byte
   <head/><docTitle><text>{escape(title)}</text></docTitle><navMap>{nav_points}</navMap>
 </ncx>"""
     contents = {"OEBPS/toc.ncx": ncx}
+    # Anchors on inline spans inside the headings, with HTML entities, like calibre output.
+    heading = '<h2><span id="ch{0}">Chapter&nbsp;{0}</span></h2>'
+    if marks:
+        heading = '<a id="ch{0}"/><p>Chapter {0}</p>'
     for n, numbers in enumerate(files, start=1):
-        # Anchors on inline spans inside the headings, with HTML entities, like calibre output.
         body = "".join(
-            f'<h2><span id="ch{i}">Chapter&nbsp;{i}</span></h2>'
-            + "".join(f"<p>Chapter {i}, line {k}.</p>" for k in range(lines))
+            heading.format(i) + "".join(f"<p>Chapter {i}, line {k}.</p>" for k in range(lines))
             for i in numbers
         )
         contents[f"OEBPS/text/f{n}.xhtml"] = (

@@ -23,7 +23,7 @@ def _env_bool(name: str, default: bool) -> bool:
 
 
 def _env_path(name: str) -> Path | None:
-    value = os.environ.get(name)
+    value = env_value(name, "")
     return Path(value) if value else None
 
 
@@ -102,10 +102,8 @@ class Settings:
             lncrawl_verify_tls=_env_bool("BOOKSHELF_LNCRAWL_VERIFY_TLS", True),
             lncrawl_timeout=int(env_value("BOOKSHELF_LNCRAWL_TIMEOUT", "60")),
             # FORWARDED_ALLOW_IPS is uvicorn's own name for it, still read for older setups.
-            forwarded_allow_ips=(
-                os.environ.get("BOOKSHELF_FORWARDED_ALLOW_IPS")
-                or os.environ.get("FORWARDED_ALLOW_IPS")
-                or "127.0.0.1"
+            forwarded_allow_ips=env_value(
+                "BOOKSHELF_FORWARDED_ALLOW_IPS", env_value("FORWARDED_ALLOW_IPS", "127.0.0.1")
             ).strip(),
         )
 

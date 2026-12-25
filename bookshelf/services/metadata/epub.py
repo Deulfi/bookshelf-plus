@@ -59,7 +59,7 @@ def package_path(archive: zipfile.ZipFile) -> str:
         rootfile = container.find(".//c:rootfile", NS)
         if rootfile is not None and rootfile.get("full-path"):
             return rootfile.get("full-path", "")
-    except KeyError:
+    except Exception:  # missing or damaged (zipfile raises many types): look for it
         pass
     for name in archive.namelist():
         if name.lower().endswith(".opf"):

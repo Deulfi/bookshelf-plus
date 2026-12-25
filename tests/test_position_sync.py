@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import hashlib
+import re
+import zipfile
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -258,9 +261,13 @@ def test_progress_edit_is_private(admin_client: TestClient, client: TestClient) 
     assert client.post(f"/books/{book_id}/progress/delete").status_code == 404
 
 
-def test_chapters_at_anchors_inside_one_file(admin_client: TestClient) -> None:
-    """Calibre-style books keep several chapters per file; the TOC points at anchors."""
-    epub = make_chapter_epub(chapters=6, lines=50, per_file=3)
+@pytest.mark.parametrize(("marks", "chapter_5"), [(False, "h2[2]"), (True, "p[52]")])
+def test_chapters_at_anchors_inside_one_file(
+    admin_client: TestClient, marks: bool, chapter_5: str
+) -> None:
+    """Calibre-style books keep several chapters per file; the TOC points at anchors: in the
+    headings, or between the paragraphs in books converted from Kindle files."""
+    epub = make_chapter_epub(chapters=6, lines=50, per_file=3, marks=marks)
     book = upload(admin_client, "a.epub", epub).json()
     for number in (2, 3, 5, 6):
         admin_client.post(
@@ -273,13 +280,16 @@ def test_chapters_at_anchors_inside_one_file(admin_client: TestClient) -> None:
     admin_client.post(f"/books/{book['id']}/progress", data={"mode": "chapter", "chapter": "5"})
     position = admin_client.get(f"/api/books/{book['id']}/position").json()
     # Chapter 5 is the second in file 2: its heading is the second <h2> there.
-    assert position["progress"] == "/body/DocFragment[2]/body/div/h2[2]"
+    assert position["progress"] == f"/body/DocFragment[2]/body/div/{chapter_5}"
     assert 0.65 < position["percentage"] < 0.7
 
 
-def test_chapter_of_a_paragraph_position_between_anchors(admin_client: TestClient) -> None:
+@pytest.mark.parametrize("marks", [False, True])
+def test_chapter_of_a_paragraph_position_between_anchors(
+    admin_client: TestClient, marks: bool
+) -> None:
     book = upload(
-        admin_client, "a.epub", make_chapter_epub(chapters=6, lines=50, per_file=3)
+        admin_client, "a.epub", make_chapter_epub(chapters=6, lines=50, per_file=3, marks=marks)
     ).json()
     admin_client.put(
         "/syncs/progress",
@@ -293,6 +303,57 @@ def test_chapter_of_a_paragraph_position_between_anchors(admin_client: TestClien
         },
     )
     assert "2/6</span>" in admin_client.get(f"/books/{book['id']}").text
+
+
+@pytest.mark.parametrize(
+    ("body", "starts", "shown"),
+    [
+        # Between paragraphs, in the body or in a wrapper. Readest also sends the mark itself.
+        (
+            '<a id="c1"/><p>1</p><p>1</p>\n<a id="c2"/>\n<p>2</p><p>2</p>',
+            ["", "p[3]"],
+            {"": 1, "a[1]": 1, "p[2]/text().4": 1, "a[2]": 2, "p[3]": 2, "p[4]": 2},
+        ),
+        (
+            '<div><a id="c1"/><p>1</p><p>1</p><a id="c2"/><p>2</p></div>',
+            ["", "div/p[3]"],
+            {"": 1, "div": 1, "div/p[2]": 1, "div/a[2].0": 2, "div/p[3]": 2},
+        ),
+        # Inside a paragraph, and after the last one.
+        (
+            '<p>0</p><p><a id="c1"/>1</p><p>1</p><p>1 <a id="c2"/>2</p><p>2</p><a id="c3"/>',
+            ["p[2]", "p[4]", "p[5]"],
+            {"p[2]": 1, "p[3]": 1, "p[4]": 2, "p[5]": 3, "a": 3},
+        ),
+        # Nothing to read between a page break or an empty line and the mark: the same place.
+        (
+            '<div/><a id="c1"/><p>1</p><div/><p>&#160;</p><a id="c2"/><p>2</p>',
+            ["p[1]", "p[3]"],
+            {"": 1, "div[1]": 1, "p[1]": 1, "div[2]": 2, "p[2]": 2, "p[3]": 2},
+        ),
+        # A picture is something to look at.
+        (
+            '<a id="c1"/><p><img/></p><a id="c2"/><div><svg/></div><a id="c3"/><p>3</p>',
+            ["", "div", "p[2]"],
+            {"p[1]": 1, "div": 2, "div/svg": 2, "p[2]": 3},
+        ),
+        ('<a id="c1"/>Text without paragraphs', [""], {"": 1, "text().3": 1, "a": 1}),
+    ],
+)
+def test_chapter_marks_belong_to_what_follows(
+    tmp_path: Path, body: str, starts: list[str], shown: dict[str, int]
+) -> None:
+    path = tmp_path / "book.epub"
+    with zipfile.ZipFile(path, "w") as archive:
+        archive.writestr("text.xhtml", f"<html><body>{body}</body></html>")
+    anchors = tuple(re.findall(r'id="(c\d)"', body))
+    toc = tuple((0, anchor) for anchor in anchors)
+    source = (str(path), 0, 0)
+    outline = Outline(1, toc, anchors=anchors, spine_hrefs=("text.xhtml",), source=source)
+    for number, place in enumerate(starts, start=1):
+        assert chapters.chapter_position(outline, number)[0] == chapters.xpointer(0, place)
+    found = {place: outline.chapter_at(chapters.xpointer(0, place)) for place in shown}
+    assert {place: chapter and chapter.number for place, chapter in found.items()} == shown
 
 
 def test_mark_as_finished(admin_client: TestClient) -> None:

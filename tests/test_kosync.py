@@ -102,8 +102,10 @@ def test_missing_document(admin_client: TestClient) -> None:
     assert response.json()["code"] == 2004
 
 
-def test_registration_disabled_by_default(client: TestClient) -> None:
-    response = client.post("/users/create", json={"username": "kobo", "password": md5_hex("pw")})
+def test_registration_disabled_by_default(admin_client: TestClient) -> None:
+    response = admin_client.post(
+        "/users/create", json={"username": "kobo", "password": md5_hex("pw")}
+    )
     assert response.status_code == 402
     assert response.json()["code"] == 2005
 
@@ -118,6 +120,9 @@ def test_registration_when_enabled(tmp_path) -> None:
         admin = {"username": "boss", "password": "bosspass", "password_confirm": "bosspass"}
         client.post("/setup", data=admin)
         client.cookies.clear()
+
+        plain = client.post("/users/create", json={"username": "kobo", "password": "readerpass"})
+        assert (plain.status_code, plain.json()["code"]) == (403, 2003)
 
         created = client.post("/users/create", json={"username": "kobo", "password": key})
         assert created.status_code == 201

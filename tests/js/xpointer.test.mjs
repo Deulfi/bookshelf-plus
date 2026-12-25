@@ -6,10 +6,15 @@ const { isXPointer, parseXPointer, resolveXPointer, toXPointer } =
     await import('../../bookshelf/static/js/reader/xpointer.js')
 
 // Just enough of a DOM.
-const text = nodeValue => ({ nodeType: 3, nodeValue, length: nodeValue.length })
+const text = nodeValue => ({ nodeType: 3, nodeValue, textContent: nodeValue, length: nodeValue.length })
 const el = (localName, ...childNodes) => {
-    const node = { nodeType: 1, localName, childNodes, children: childNodes.filter(n => n.nodeType === 1) }
-    for (const child of childNodes) child.parentElement = node
+    const node = { nodeType: 1, localName, childNodes, children: childNodes.filter(n => n.nodeType === 1),
+        textContent: childNodes.map(n => n.textContent).join('') }
+    childNodes.forEach((child, i) => {
+        child.parentElement = node
+        child.nextSibling = childNodes[i + 1]
+        child.previousElementSibling = childNodes.slice(0, i).findLast(n => n.nodeType === 1)
+    })
     return node
 }
 const italic = text('italic')
@@ -30,6 +35,20 @@ test('a position names the chapter file and the paragraph, counted from 1', () =
     assert.equal(from(italic, 3), '/body/DocFragment[12]/body/div/p[3]')
     assert.equal(from(div, 0), '/body/DocFragment[12]/body/div/h1') // the only one: no number
     assert.equal(from(head.children[0].childNodes[0]), null)
+})
+
+test('a chapter mark between two paragraphs belongs to the next one', () => {
+    // Books converted from Kindle files have an empty <a id> there.
+    const [first, second, last] = [el('a'), el('a'), el('a')]
+    const comment = { nodeType: 8, textContent: 'Chapter 2' }
+    const part = el('div', first, el('p', text('1')), text('\n'), second, comment, text('\n'),
+        el('p', text('2')), last, text('Text of the <div>'), el('p'))
+    const file = { body: el('body', part) }
+    for (const node of [part, ...part.children]) node.ownerDocument = file
+    assert.equal(from(second), '/body/DocFragment[12]/body/div/p[2]')
+    assert.equal(from(part, 3), '/body/DocFragment[12]/body/div/p[2]')
+    assert.equal(from(first), '/body/DocFragment[12]/body/div') // the start of the <div>
+    assert.equal(from(last), '/body/DocFragment[12]/body/div') // no paragraph follows directly
 })
 
 test('it leads back to the same place', () => {

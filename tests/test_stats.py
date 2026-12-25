@@ -272,6 +272,32 @@ def test_web_time_merges_with_koreader(admin_client: TestClient) -> None:
     assert book.seconds_left(0.5) == 60 * 50  # KOReader's 60 s/page, web time left out
 
 
+def test_a_book_renamed_in_koreader_is_listed_once(admin_client: TestClient) -> None:
+    """KOReader starts a second row for it, with the same md5."""
+    book_id = upload(admin_client, "a.epub", make_epub(title="Dune")).json()["id"]
+    user_id, state = _admin_id(admin_client), admin_client.app.state
+    with state.sessionmaker() as db:
+        md5 = db.get(Book, book_id).partial_md5
+    now = int(datetime.now(UTC).timestamp())
+    make_statistics_db(
+        _statistics_file(admin_client, user_id),
+        [
+            {"title": "dune.epub", "md5": md5, "reads": [(now - 7200, 1, 60), (now - 7100, 2, 60)]},
+            {"title": "Dune", "md5": md5, "reads": [(now - 3600, 2, 60), (now - 3500, 3, 60)]},
+            # Rows without an md5 are different books.
+            {"title": "Emma", "md5": "", "reads": [(now - 8000, 1, 60)]},
+            {"title": "Persuasion", "md5": "", "reads": [(now - 9000, 1, 60)]},
+        ],
+    )
+    _put_position(admin_client, book_id, 20 * 60)
+    with state.sessionmaker() as db:
+        listed = load_stats(db, state.storage, user_id, ZoneInfo("UTC")).books
+        book = book_stats(db, state.storage, db.get(Book, book_id))
+    assert [b.title for b in listed] == ["Dune", "Emma", "Persuasion"]
+    assert listed[0].seconds == book.seconds == 24 * 60
+    assert listed[0].pages_read == book.pages_read == 4
+
+
 def test_removed_book_keeps_its_time_but_is_not_listed(admin_client: TestClient) -> None:
     kept = upload(admin_client, "a.epub", make_epub(title="Dracula")).json()["id"]
     removed = upload(admin_client, "b.epub", make_epub(title="Emma")).json()["id"]

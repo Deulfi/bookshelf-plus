@@ -30,7 +30,10 @@ def extract_cbz(path: Path) -> BookMetadata:
         )
         metadata = BookMetadata(cover=read_cover(archive, pages[0]) if pages else None)
         if "ComicInfo.xml" in archive.namelist():
-            info = ET.fromstring(read_member(archive, "ComicInfo.xml"))
+            try:
+                info = ET.fromstring(read_member(archive, "ComicInfo.xml"))
+            except Exception:  # damaged: the cover still counts
+                return metadata
 
             def text(tag: str) -> str | None:
                 value = info.findtext(tag)

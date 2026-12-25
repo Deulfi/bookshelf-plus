@@ -52,13 +52,27 @@ export function resolveXPointer(doc, path) {
     return node
 }
 
+/** The next block, for an inline element without text that stands between two blocks: the
+ *  <a id> that marks a chapter in books converted from Kindle files. Its parent can be the whole
+ *  file. The server gives such marks the same place (services/chapters.py). */
+function blockAfter(mark) {
+    const isBlock = node => node.nodeType === 1 && !INLINE.has(name(node))
+    const isEmpty = node => node.nodeType === 8 /* a comment */ || !node.textContent.trim()
+    let before = mark
+    while (before && !isBlock(before)) before = before.previousElementSibling
+    let next = before && mark
+    while (next && !isBlock(next) && isEmpty(next)) next = next.nextSibling
+    return next && isBlock(next) ? next : null
+}
+
 /** XPointer for the start of a range in spine item `index` (its document is range's). */
 export function toXPointer(index, range) {
     let node = range?.startContainer
     if (!node) return null
     if (node.nodeType === 1) node = node.childNodes[range.startOffset] ?? node
     if (node.nodeType !== 1) node = node.parentElement
-    while (node && INLINE.has(name(node)) && node.parentElement) node = node.parentElement
+    while (node && INLINE.has(name(node)) && node.parentElement)
+        node = blockAfter(node) ?? node.parentElement
     const doc = node?.ownerDocument
     if (!doc?.body) return null
     const parts = []

@@ -150,7 +150,8 @@ export class Position {
         const now = Date.now()
         if (this.#activeSince !== null)
             this.#seconds += Math.min(Math.max(now - this.#activeSince, 0), MAX_PAGE_TIME) / 1000
-        this.#activeSince = now
+        // The browser also lays out the book in a tab that is in the background.
+        this.#activeSince = globalThis.document?.hidden ? null : now
     }
 
     /** Forget this browser's copy (the progress was reset on the server). */

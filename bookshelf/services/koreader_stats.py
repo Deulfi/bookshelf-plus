@@ -107,13 +107,18 @@ def _load_overall(path: str, _mtime_ns: int, _size: int, tz_key: str) -> Overall
             pages_read = conn.execute(
                 "SELECT COUNT(*) FROM (SELECT DISTINCT id_book, page FROM page_stat_data)"
             ).fetchone()[0]
+            # A book renamed in KOReader has several rows with one md5. SQLite takes the title,
+            # authors and pages from the row with the MAX.
             books = tuple(
                 _book_row(row)
                 for row in conn.execute(
-                    f"""SELECT b.title, b.authors, b.md5, b.pages, SUM(p.duration),
-                               COUNT(DISTINCT p.page), MAX(p.start_time + p.duration)
-                        FROM book b JOIN page_stat_data p ON p.id_book = b.id
-                        GROUP BY b.id ORDER BY 7 DESC LIMIT {RECENT_BOOKS}"""
+                    f"""SELECT title, authors, md5, pages, SUM(seconds), SUM(read), MAX(last)
+                        FROM (SELECT b.id, b.title, b.authors, b.md5, b.pages,
+                                     SUM(p.duration) AS seconds, COUNT(DISTINCT p.page) AS read,
+                                     MAX(p.start_time + p.duration) AS last
+                              FROM book b JOIN page_stat_data p ON p.id_book = b.id GROUP BY b.id)
+                        GROUP BY COALESCE(NULLIF(md5, ''), id)
+                        ORDER BY 7 DESC LIMIT {RECENT_BOOKS}"""
                 )
             )
     except sqlite3.Error:

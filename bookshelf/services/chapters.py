@@ -38,6 +38,7 @@ _INLINE = frozenset(
     | {"img", "ins", "kbd", "mark", "q", "rp", "rt", "ruby", "s", "samp", "small", "span"}
     | {"strike", "strong", "sub", "sup", "time", "tt", "u", "var", "wbr"}
 )
+_PICTURES = frozenset({"img", "svg"})
 _XML_ENTITIES = frozenset({"amp", "lt", "gt", "quot", "apos"})
 _ENTITY = re.compile(r"&([A-Za-z][A-Za-z0-9]*);")
 _PATH_SEGMENT = re.compile(r"^([^[\].()]+)(?:\[(\d+)\])?(?:\.\d+)?$")
@@ -156,6 +157,9 @@ class Section:
     paths: tuple[str, ...]
     ids: dict[str, int] = field(compare=False)
     orders: dict[str, int] = field(compare=False)  # path -> position in ``paths``
+    # How many texts and pictures come before each block, and in all. Chapters are found by this:
+    # with nothing to see in between, an empty line and the block after it are the same place.
+    starts: tuple[int, ...] = field(compare=False)
 
     def order_of(self, path: str) -> int | None:
         """Order of the deepest block an XPointer path (after ``.../body``) points into."""
@@ -307,21 +311,20 @@ def _has_anchors(outline: Outline, index: int) -> bool:
 
 
 def _order_in(outline: Outline, index: int, progress: str | None) -> int | None:
-    """Block order of an XPointer position inside spine item ``index``, when that file holds
-    anchored TOC entries (otherwise None: the file's first entry is good enough)."""
+    """Place (``Section.starts``) of an XPointer position inside spine item ``index``, when that
+    file holds anchored TOC entries (otherwise None: the file's first entry is good enough)."""
     if not is_xpointer(progress) or not _has_anchors(outline, index):
         return None
     section = outline.section(index)
     if section is None:
         return None
-    order = section.order_of(_path_in_file(progress))
-    return 0 if order is None else order
+    return section.starts[section.order_of(_path_in_file(progress)) or 0]
 
 
 def _anchor_order(outline: Outline, index: int, number: int) -> int:
     anchor = outline.anchor(number)
     section = outline.section(index) if anchor else None
-    return section.ids.get(anchor, 0) if section else 0
+    return section.starts[section.ids.get(anchor, 0)] if section else 0
 
 
 @lru_cache(maxsize=8)  # a web novel's can take half a megabyte
@@ -385,46 +388,71 @@ def _section(path: str, _mtime_ns: int, _size: int, href: str) -> Section:
     body = next((el for el in root.iter() if _local(el.tag) == "body"), None)
     paths: list[str] = []
     ids: dict[str, int] = {}
+    orders: dict[str, int] = {}
+    starts = [0]
     if body is not None:
-        _walk(body, "", paths, ids, None)
-    return Section(tuple(paths), ids, {p: order for order, p in enumerate(paths)})
+        _walk(body, "", paths, ids, orders, starts, None)
+    last = max(len(paths) - 1, 0)  # for a mark after the last block
+    ids = {name: min(order, last) for name, order in ids.items()}
+    return Section(tuple(paths), ids, orders, tuple(starts))
 
 
 def _walk(
-    element: ET.Element, prefix: str, paths: list[str], ids: dict[str, int], block: int | None
+    element: ET.Element,
+    prefix: str,
+    paths: list[str],
+    ids: dict[str, int],
+    orders: dict[str, int],
+    starts: list[int],
+    block: int | None,
 ) -> None:
-    """Collect block paths in document order. Inline elements and their ids belong to the
-    nearest block, like positions written by the web reader."""
+    """Collect block paths in document order; the last of ``starts`` counts on. Inline elements
+    and their ids belong to the block around them, or between two blocks to the next one: books
+    converted from Kindle files mark chapters there. The web reader writes positions like this
+    too; Readest names the mark itself."""
     children = [child for child in element if isinstance(child.tag, str)]
     counts: dict[str, int] = {}
     for child in children:
         counts[_local(child.tag)] = counts.get(_local(child.tag), 0) + 1
     seen: dict[str, int] = {}
+    starts[-1] += _has_text(element.text)
     for child in children:
         name = _local(child.tag)
         seen[name] = seen.get(name, 0) + 1
+        segment = f"{name}[{seen[name]}]" if counts[name] > 1 else name
+        path = f"{prefix}/{segment}" if prefix else segment
+        order = len(paths)
         if name in _INLINE:
-            order = block
-            child_prefix = None
-        else:
-            segment = f"{name}[{seen[name]}]" if counts[name] > 1 else name
-            child_prefix = f"{prefix}/{segment}" if prefix else segment
-            order = len(paths)
-            paths.append(child_prefix)
-        if order is not None and (child_id := child.get("id")):
-            ids.setdefault(child_id, order)
-        if child_prefix is not None:
-            _walk(child, child_prefix, paths, ids, order)
-        else:
+            if order - 1 == block:
+                order = block
+            else:
+                orders[path] = order
             _collect_ids(child, ids, order)
+            starts[-1] += _shows_something(child)
+        else:
+            paths.append(path)
+            orders[path] = order
+            starts.append(starts[-1] + (name in _PICTURES))
+            if child_id := child.get("id"):
+                ids.setdefault(child_id, order)
+            _walk(child, path, paths, ids, orders, starts, order)
+        starts[-1] += _has_text(child.tail)
 
 
-def _collect_ids(element: ET.Element, ids: dict[str, int], order: int | None) -> None:
-    if order is None:
-        return
+def _collect_ids(element: ET.Element, ids: dict[str, int], order: int) -> None:
     for inner in element.iter():
         if isinstance(inner.tag, str) and (inner_id := inner.get("id")):
             ids.setdefault(inner_id, order)
+
+
+def _has_text(text: str | None) -> bool:
+    return bool(text and text.strip())
+
+
+def _shows_something(element: ET.Element) -> bool:
+    return any(map(_has_text, element.itertext())) or any(
+        _local(inner.tag) in _PICTURES for inner in element.iter()
+    )
 
 
 def _local(tag: str) -> str:
@@ -440,8 +468,8 @@ def _replace_entity(match: re.Match[str]) -> str:
 
 
 def _xhtml(archive: zipfile.ZipFile, name: str) -> ET.Element:
-    """The root element of an XHTML file: these often use HTML entities (&nbsp;) that XML doesn't
-    know."""
+    """The root element of an XHTML file or an NCX: these often use HTML entities (&nbsp;) that
+    XML doesn't know."""
     data = read_member(archive, name)
     try:
         return ET.fromstring(data)
@@ -478,7 +506,7 @@ def _nav_entries(archive: zipfile.ZipFile, nav_path: str) -> list[tuple[str, str
 
 
 def _ncx_entries(archive: zipfile.ZipFile, ncx_path: str) -> list[tuple[str, str, str | None]]:
-    root = ET.fromstring(read_member(archive, ncx_path))
+    root = _xhtml(archive, ncx_path)
     base = posixpath.dirname(ncx_path)
     entries = []
     for point in root.iter(f"{_NCX}navPoint"):  # document order = reading order

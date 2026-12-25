@@ -215,6 +215,24 @@ def test_a_finished_web_novel_is_no_longer_finished_after_new_chapters(
     assert "38%" in page
 
 
+def test_a_new_format_never_overwrites_a_file_that_took_the_name_meanwhile(
+    admin_client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    book_id = upload(admin_client, "dune.epub", make_epub()).json()["id"]
+    storage, book = admin_client.app.state.storage, _book(admin_client, book_id)
+    other = storage.find_book_file(book).with_suffix(".txt")
+    copyfile = shutil.copyfile
+
+    def upload_meanwhile(source, target):
+        other.write_bytes(b"theirs")
+        return copyfile(source, target)
+
+    monkeypatch.setattr(shutil, "copyfile", upload_meanwhile)
+    assert _replace(admin_client, book_id, "dune.txt", b"mine").status_code == 303
+    assert other.read_bytes() == b"theirs"
+    assert admin_client.get(f"/books/{book_id}/file").content == b"mine"
+
+
 def test_the_temporary_name_does_not_grow_with_the_books_name(
     admin_client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:

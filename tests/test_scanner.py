@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import threading
 import time
 from pathlib import Path
 
@@ -63,19 +64,23 @@ def test_manual_scan_adds_and_removes(app_client, library_dir):
         assert db.query(Book).count() == 1
 
 
+@pytest.mark.filterwarnings("ignore:Exception in thread")  # see _TICK_SECONDS below
 def test_scan_at_start_waits_for_a_running_scan(app_client, library_dir, monkeypatch):
     _client, app = app_client
     _add_book(library_dir)
+    monkeypatch.undo()  # conftest.py turns the timer off
     monkeypatch.setattr(scanner_service, "START_DELAY", 0)
+    # After this scan the timer would go on forever. A negative sleep() is an error, which ends it.
+    monkeypatch.setattr(scanner_service, "_TICK_SECONDS", -1)
     scanner = app.state.scanner
     with scanner.lock:  # the Scan button, or a bulk rename
         scanner.start()
+        [timer] = [thread for thread in threading.enumerate() if "_timer_loop" in thread.name]
         time.sleep(0.1)
         assert scanner.last_result is None
-    deadline = time.time() + 10
-    while scanner.last_result is None and time.time() < deadline:
-        time.sleep(0.02)
+    timer.join(10)
     assert scanner.last_result.imported == 1
+    assert not timer.is_alive()
 
 
 def test_interval_is_saved_and_validated(app_client):

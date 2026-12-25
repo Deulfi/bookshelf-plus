@@ -28,6 +28,7 @@ the settings page (``extra_ignore``).
 from __future__ import annotations
 
 import contextlib
+import errno
 import logging
 import os
 import re
@@ -166,7 +167,10 @@ class Storage:
         ``own`` is the file being renamed; it does not count as a collision with itself.
         """
         targets = [root / relative for root in self._roots(user_id)]
-        return any(t.exists() and not (own is not None and _same_file(t, own)) for t in targets)
+        # Not t.exists(): it fails for a name that is too long and misses broken links.
+        return any(
+            os.path.lexists(t) and not (own is not None and _same_file(t, own)) for t in targets
+        )
 
     def unique_relative(self, user_id: int, relative: str, own: Path | None = None) -> str:
         """``relative`` or, if that name is taken, "Name (2).ext", "Name (3).ext", ..."""
@@ -178,6 +182,43 @@ class Storage:
                 f"{Path(relative).stem} ({number}){Path(relative).suffix}"
             )
         return candidate.as_posix()
+
+    def _move_file(
+        self, source: Path, root: Path, user_id: int, relative: str, own: Path | None
+    ) -> str:
+        """Move ``source`` below ``root`` without overwriting anything but ``own``; returns the
+        path used (see ``unique_relative``)."""
+        while True:
+            free = self.unique_relative(user_id, relative, own)
+            target = root / free
+            target.parent.mkdir(parents=True, exist_ok=True)
+            if own is not None and _same_file(target, own):
+                if str(target) != str(source):  # another case, on a disk that ignores it
+                    os.replace(source, target)
+                return free
+            try:
+                # Hold the name, like ``store_book``: others can want it at the same moment.
+                target.open("xb").close()
+            except FileExistsError:
+                continue
+            except OSError:
+                self.prune_empty_parents(target.parent, root)
+                raise
+            try:
+                try:
+                    os.replace(source, target)
+                except OSError:  # on another disk
+                    shutil.copy2(source, target)
+                    source.unlink()
+            except OSError:
+                # A failed move may have copied the file already (it was open on Windows). If the
+                # source is gone, such a copy stays, but not the empty file that held the name.
+                with contextlib.suppress(OSError):
+                    if source.exists() or not target.stat().st_size:
+                        target.unlink()
+                self.prune_empty_parents(target.parent, root)
+                raise
+            return free
 
     def store_book(self, source: Path, user_id: int, relative: str) -> str:
         """Copy a temp file into the user's library without overwriting; returns the path used."""
@@ -208,14 +249,16 @@ class Storage:
         located = self._locate(book)
         root, current = located if located else (self.library_root(book.user_id), None)
         relative = PurePosixPath(book.file_path).with_suffix(f".{fmt}").as_posix()
-        if relative != book.file_path:
-            relative = self.unique_relative(book.user_id, relative, own=current)
         target = root / relative
         target.parent.mkdir(parents=True, exist_ok=True)
         staging = target.with_name(f".{uuid.uuid4().hex}.part")  # not longer for a long name
         try:
             shutil.copyfile(source, staging)
-            os.replace(staging, target)
+            if relative == book.file_path:
+                os.replace(staging, target)
+            else:
+                relative = self._move_file(staging, root, book.user_id, relative, own=current)
+                target = root / relative
         finally:
             staging.unlink(missing_ok=True)
         if current is not None and not _same_file(current, target):
@@ -233,24 +276,11 @@ class Storage:
         if located is None:
             return None
         root, source = located
-        relative = self.unique_relative(book.user_id, relative, own=source)
+        companions = self.companions(root, source)  # before the target adds a folder next to them
+        relative = self._move_file(source, root, book.user_id, relative, own=source)
         target = root / relative
         if str(target) == str(source):
             return relative
-        companions = self.companions(root, source)  # before the target adds a folder next to them
-        target.parent.mkdir(parents=True, exist_ok=True)
-        if _same_file(target, source):  # only upper/lower case differs, on a disk that ignores it
-            source.rename(target)
-        else:
-            try:
-                shutil.move(str(source), str(target))
-            except OSError:
-                # A failed move may have copied the file already (it was open on Windows).
-                if source.exists():
-                    with contextlib.suppress(OSError):
-                        target.unlink(missing_ok=True)
-                self.prune_empty_parents(target.parent, root)
-                raise
         # A folder named after the book is its own ("Vol 2 - Title"); others may hold more books.
         title = naming.clean(book.title) or "book"
         own_folder = target.parent != root and title[:30] in target.parent.name
@@ -261,10 +291,10 @@ class Storage:
     def companions(self, root: Path, source: Path) -> list[Path]:
         """Files next to the book file ``source`` that belong to it and move with it.
 
-        Anything named after the book does ("Title.opf", "Title.jpg", KOReader's "Title.sdr").
-        So does every other file ("cover.jpg", "metadata.json") if the folder is the book's own:
-        not the library root, no second book in it and no subfolders, which could hold other
-        books or audiobooks. What scans ignore (".stfolder", "@eaDir") stays."""
+        Any file named after the book does ("Title.opf", "Title.jpg"), and KOReader's folder
+        "Title.sdr". So does every other file ("cover.jpg", "metadata.json") if the folder is the
+        book's own: not the library root, no second book in it and no other subfolders, which
+        could hold other books or audiobooks. What scans ignore (".stfolder", "@eaDir") stays."""
         try:
             entries = [e for e in source.parent.iterdir() if not self._ignored_name(e.name)]
         except OSError:
@@ -279,6 +309,8 @@ class Storage:
             for e in rest
             if e.name.startswith(f"{source.stem}.")
             and not any(e.name.startswith(f"{stem}.") for stem in longer)
+            # "C. S. Lewis" is not a folder of "C.epub".
+            and (e.name == f"{source.stem}.sdr" or not e.is_dir())
         ]
         unnamed = [e for e in rest if e not in named]
         own_folder = source.parent != root and not books and not any(e.is_dir() for e in unnamed)
@@ -364,8 +396,11 @@ def _file_size(path: Path) -> int | None:
     ``path.is_file()`` says False then since Python 3.14, and a scan would remove the book."""
     try:
         result = path.stat()
-    except (FileNotFoundError, NotADirectoryError):
-        return None
+    except OSError as error:
+        # The last: a name can fit the shared folder's disk, but not the one of the user's own.
+        if error.errno in (errno.ENOENT, errno.ENOTDIR, errno.ENAMETOOLONG):
+            return None
+        raise
     return result.st_size if stat.S_ISREG(result.st_mode) else None
 
 

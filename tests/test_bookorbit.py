@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+from zoneinfo import ZoneInfo
+
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 
-from bookshelf.models import ReadingSession, WebReadingTime
+from bookshelf.models import ReadingSession, User, WebReadingTime
 from bookshelf.security import md5_hex
 from bookshelf.services.reading_log import SESSION_GAP
+from bookshelf.services.reading_stats import load_stats
 
 from .conftest import ADMIN, make_epub, upload
 
@@ -106,7 +109,18 @@ def test_page_stats_skip_bad_events_and_hashes(admin_client: TestClient) -> None
 
 
 def test_page_stats_are_per_user(admin_client: TestClient) -> None:
-    _push(admin_client, [{"hash": "d" * 32, "events": [_event(T0, 1)]}])
-    with admin_client.app.state.sessionmaker() as db:
-        users = {row.user_id for row in db.scalars(select(WebReadingTime))}
-    assert len(users) == 1
+    admin_client.post("/admin/users", data={"username": "bob", "password": "bobpass1"})
+    bob = {"x-auth-user": "bob", "x-auth-key": md5_hex("bobpass1")}
+    first, second = _event(T0, 1), _event(T0 + 60, 2)
+    _push(admin_client, [{"hash": "d" * 32, "events": [first]}])
+    # Not the admin's page sent again, although it is the same one at the same time.
+    theirs = _push(admin_client, [{"hash": "d" * 32, "events": [first, second]}], bob)
+    assert theirs.json()["results"][0]["accepted"] == 2
+
+    state = admin_client.app.state
+    with state.sessionmaker() as db:
+        seconds = {
+            user.username: load_stats(db, state.storage, user.id, ZoneInfo("UTC")).total_seconds
+            for user in db.scalars(select(User))
+        }
+    assert seconds == {ADMIN[0]: 60, "bob": 120}

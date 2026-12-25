@@ -10,6 +10,7 @@ import time
 from pathlib import Path
 
 import pytest
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from bookshelf.config import Settings
@@ -202,6 +203,29 @@ def test_a_moved_file_is_followed_when_another_user_has_the_same_book(env):
     assert storage.find_book_file(bobs) == moved
 
 
+def test_a_book_is_kept_while_its_moved_file_is_still_new(env):
+    """Moving a file to another drive or share copies it, so its date can be from just now."""
+    db, storage, user, ingest = env
+    book, gone = (
+        library_service.import_from_disk(
+            db, storage, user, _drop(ingest, f"{title}.epub", make_epub(title=title, series=None))
+        )
+        for title in ("Moved", "Gone")
+    )
+    library_service.update_metadata(db, storage, book, title="My title")
+    old = storage.find_book_file(book)
+    new = _drop(ingest, "New/Book.epub", old.read_bytes(), age=0)
+    old.unlink()
+    storage.find_book_file(gone).unlink()
+
+    assert library_service.sync_library(db, storage, user) == 0
+    assert len(library_service.find_books(db, user).entries) == 2
+    os.utime(new, (time.time() - 60,) * 2)
+    assert library_service.sync_library(db, storage, user) == 0
+    (entry,) = library_service.find_books(db, user).entries
+    assert (entry.book.title, entry.book.file_path) == ("My title", "New/Book.epub")
+
+
 def test_metadata_move_never_overwrites_another_book(env):
     db, storage, user, ingest = env
     a = _drop(ingest, "X/Same/Same.epub", make_epub(title="Same", author="X", series=None))
@@ -348,6 +372,30 @@ def test_a_library_copied_to_the_shared_folder_still_gets_new_versions(env):
     assert library_service.sync_library(db, storage, admin) == 0
     db.refresh(book)
     assert book.file_size == len(_dune(3)) and storage.find_book_file(book) == shared
+
+
+def test_a_name_too_long_for_the_own_folder_does_not_stop_the_scan(env, monkeypatch):
+    """Disks on Linux allow 255 bytes per name, a share from Windows 255 letters."""
+    db, storage, admin, ingest = env
+    bob = _bob(db)
+    read_stat = Path.stat
+
+    def short_names_only(self: Path, **kwargs: bool) -> os.stat_result:
+        if self.is_relative_to(storage.books_dir) and len(self.name.encode()) > 100:
+            raise OSError(errno.ENAMETOOLONG, "File name too long")
+        return read_stat(self, **kwargs)
+
+    monkeypatch.setattr(Path, "stat", short_names_only)
+    name = "Ж" * 60 + ".epub"
+    _drop(ingest, name, _dune(1))
+    assert library_service.sync_library(db, storage, bob) == 1
+    assert library_service.sync_library(db, storage, admin) == 0
+    _drop(ingest, name, _dune(2))
+    library_service.sync_library(db, storage, admin)
+    book = db.scalars(select(Book)).one()
+    assert book.file_size == len(_dune(2))
+    library_service.update_metadata(db, storage, book, title="Emma")
+    assert storage.find_book_file(book) == ingest / "Frank Herbert/Emma" / name
 
 
 def test_two_books_at_the_same_path_keep_their_own_files(env):

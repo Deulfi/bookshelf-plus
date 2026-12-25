@@ -1,8 +1,14 @@
+from datetime import timedelta
+
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import select, update
 
 from bookshelf import __main__ as command_line
 from bookshelf.config import Settings
+from bookshelf.db import utcnow
+from bookshelf.deps import SESSION_COOKIE
+from bookshelf.models import AuthSession, User
 
 from .conftest import ADMIN
 
@@ -15,6 +21,44 @@ def test_fresh_install_redirects_to_setup(client: TestClient) -> None:
 def test_setup_only_works_once(admin_client: TestClient) -> None:
     response = admin_client.get("/setup", follow_redirects=False)
     assert response.headers["location"] == "/login"
+
+
+def test_a_second_setup_creates_no_administrator(admin_client: TestClient) -> None:
+    stranger = {"username": "eve", "password": "evepass1", "password_confirm": "evepass1"}
+    admin_client.cookies.clear()
+    admin_client.post("/setup", data=stranger)
+    with admin_client.app.state.sessionmaker() as db:
+        assert db.scalars(select(User.username)).all() == [ADMIN[0]]
+
+
+def test_signing_out_ends_only_that_login(admin_client: TestClient) -> None:
+    phone = admin_client.cookies[SESSION_COOKIE]
+    admin_client.cookies.clear()
+    admin_client.post("/login", data={"username": ADMIN[0], "password": ADMIN[1]})
+    laptop = admin_client.cookies[SESSION_COOKIE]
+    admin_client.post("/logout")
+    for token, status in ((laptop, 303), (phone, 200)):
+        admin_client.cookies.set(SESSION_COOKIE, token)
+        assert admin_client.get("/", follow_redirects=False).status_code == status
+
+
+def test_a_new_password_signs_out_the_other_devices(admin_client: TestClient) -> None:
+    phone = admin_client.cookies[SESSION_COOKIE]
+    admin_client.cookies.clear()
+    admin_client.post("/login", data={"username": ADMIN[0], "password": ADMIN[1]})
+    new = {"new_password": "newpass12", "new_password_confirm": "newpass12"}
+    admin_client.post("/settings/password", data={"current_password": ADMIN[1], **new})
+    assert admin_client.get("/", follow_redirects=False).status_code == 200
+    admin_client.cookies.clear()
+    admin_client.cookies.set(SESSION_COOKIE, phone)
+    assert admin_client.get("/", follow_redirects=False).status_code == 303
+
+
+def test_an_expired_login_is_refused(admin_client: TestClient) -> None:
+    with admin_client.app.state.sessionmaker() as db:
+        db.execute(update(AuthSession).values(expires_at=utcnow() - timedelta(minutes=1)))
+        db.commit()
+    assert admin_client.get("/", follow_redirects=False).status_code == 303
 
 
 def test_login_logout(admin_client: TestClient) -> None:

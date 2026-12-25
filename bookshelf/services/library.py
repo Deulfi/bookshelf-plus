@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import os
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -412,6 +413,7 @@ def sync_library(
     }
     imported = 0
     seen_files = 0
+    settling = False
     for path in storage.library_files(root):
         if detect_format(path.name) is None:
             continue
@@ -428,6 +430,7 @@ def sync_library(
             continue
         try:
             if _still_written(path.stat().st_mtime):
+                settling = True
                 continue  # picked up on the next scan
             book = import_from_disk(db, storage, user, path)
         except DuplicateBookError:
@@ -444,7 +447,8 @@ def sync_library(
     _measure_spines(db, storage, user)
     # An empty shared folder usually means an unmounted share, not a deleted library: never
     # prune then. A per-user folder lives in the data dir, so an empty one really is empty.
-    if seen_files or not shared:
+    # A file too new to be read can be a book that was moved: its entry has to wait for it.
+    if (seen_files or not shared) and not settling:
         prune_missing(db, storage, log=log, user=None if shared else user)
     return imported
 
@@ -459,7 +463,7 @@ def _restore_own_files(
     )
     for row in db.execute(others).all():
         own = storage.books_dir / str(row.user_id) / row.file_path
-        if own.is_file():
+        if os.path.isfile(own):  # own.is_file() fails for a name that is too long
             _refresh_if_changed(db, storage, own, row.id, row.file_size, log=log)
 
 

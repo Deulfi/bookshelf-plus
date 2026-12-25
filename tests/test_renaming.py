@@ -209,6 +209,20 @@ def test_subfolders_of_other_works_stay(admin_client: TestClient):
     assert _files(root) == {"Bob/Solo.epub", "Ann/Audiobook/part1.mp3", "Ann/author.jpg"}
 
 
+def test_a_folder_whose_name_only_starts_like_the_book_stays(admin_client: TestClient):
+    _set_pattern(admin_client, "{title}")
+    book = _add(admin_client, "C", "a.epub")
+    root = _root(admin_client)
+    _write(root, "C.jpg", "C.sdr/metadata.epub.lua", "C. S. Lewis/Narnia/Narnia.jpg")
+    _edit(admin_client, book, title="D")
+    assert _files(root) == {
+        "D.epub",
+        "D.jpg",
+        "D.sdr/metadata.epub.lua",
+        "C. S. Lewis/Narnia/Narnia.jpg",
+    }
+
+
 def test_covers_stay_with_their_book_through_a_shared_folder(admin_client: TestClient):
     _set_pattern(admin_client)
     _add(admin_client, "One", "1.epub")

@@ -124,6 +124,28 @@ def test_comic_metadata(tmp_path: Path) -> None:
     )
 
 
+def test_a_damaged_info_file_does_not_cost_a_comic_its_cover(tmp_path: Path) -> None:
+    path = tmp_path / "comic.cbz"
+    with zipfile.ZipFile(path, "w") as archive:
+        archive.writestr("1.jpg", "first page")
+        archive.writestr("ComicInfo.xml", "<ComicInfo><Title>Tom & Jerry</Title></ComicInfo>")
+    metadata = extract_metadata(path, "cbz", "Tom and Jerry.cbz")
+    assert (metadata.title, metadata.cover) == ("Tom and Jerry", b"first page")
+
+
+def test_a_damaged_container_file_does_not_cost_the_title(tmp_path: Path) -> None:
+    """It says where the title is, but the app can also find that place without it."""
+    path = tmp_path / "book.epub"
+    source = zipfile.ZipFile(io.BytesIO(make_epub(title="Emma")))
+    with zipfile.ZipFile(path, "w") as archive:
+        for name in source.namelist():
+            damaged = name == "META-INF/container.xml"
+            archive.writestr(name, b"<container>" if damaged else source.read(name))
+    assert extract_metadata(path, "epub", path.name).title == "Emma"
+    path.write_bytes(path.read_bytes().replace(b"<container>", b"<?ontainer>"))  # wrong checksum
+    assert extract_metadata(path, "epub", path.name).title == "Emma"
+
+
 def test_a_damaged_cover_does_not_cost_the_title_and_author(tmp_path: Path) -> None:
     """One wrong byte in the picture: its checksum doesn't match, and zipfile refuses it."""
     epub = tmp_path / "scan 0001.epub"

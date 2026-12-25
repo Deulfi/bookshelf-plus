@@ -305,13 +305,6 @@ def test_nan_and_oversized_numbers_are_rejected(admin_client: TestClient) -> Non
     assert admin_client.get(f"/read/{book_id}?fraction=nan").status_code == 422
 
 
-def test_kosync_registration_needs_an_md5_key(client: TestClient) -> None:
-    from bookshelf.routers import kosync
-
-    assert kosync._SYNC_KEY.fullmatch(md5_hex("secret"))
-    assert not kosync._SYNC_KEY.fullmatch("x" * 100)
-
-
 def test_store_book_never_overwrites(tmp_path: Path) -> None:
     from bookshelf.storage import Storage
 
@@ -333,14 +326,21 @@ def test_download_rejects_odd_artifact_paths(tmp_path: Path, path: str) -> None:
         client.download_epub(artifact, tmp_path / "out.epub")
 
 
-def test_deleting_a_user_removes_rows_before_files(admin_client: TestClient) -> None:
-    from bookshelf.services import users
-
+def test_deleting_a_user_removes_rows_before_files(
+    admin_client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
     app = admin_client.app
+    login = {"username": "temp", "password": "secret12"}
+    admin_client.post("/admin/users", data=login)
+    theirs = TestClient(app)
+    theirs.post("/login", data=login)
+    upload(theirs, "a.epub", make_epub())
     with app.state.sessionmaker() as db:
-        user = users.create_user(db, "temp", password="secret1")
-        users.delete_user(db, app.state.storage, user)
-        assert users.get_by_username(db, "temp") is None
+        user = users.get_by_username(db, "temp")
+        monkeypatch.setattr(db, "commit", lambda: 1 / 0)  # the database can't save it
+        with pytest.raises(ZeroDivisionError):
+            users.delete_user(db, app.state.storage, user)
+    assert list(app.state.storage.library_root(2).rglob("*.epub"))
 
 
 def test_metadata_edit_moves_the_file_only_when_the_layout_changes(
@@ -509,11 +509,16 @@ def test_edit_is_saved_when_the_file_cannot_be_moved(
     def refuse(*_args):
         raise PermissionError(13, "Read-only file system")
 
-    monkeypatch.setattr("bookshelf.storage.shutil.move", refuse)
+    root = admin_client.app.state.storage.library_root(1)
+    files = sorted(root.rglob("*"))
+    for name in ("replace", "rename"):
+        monkeypatch.setattr(os, name, refuse)
+    monkeypatch.setattr("bookshelf.storage.shutil.copy2", refuse)
     saved = admin_client.post(f"/books/{book_id}", data={"title": "New"}, follow_redirects=False)
     assert saved.status_code == 303
     assert "New" in admin_client.get(f"/books/{book_id}").text
     assert admin_client.get(f"/books/{book_id}/file").status_code == 200
+    assert sorted(root.rglob("*")) == files  # nothing left behind at the new place
 
 
 def test_same_file_uploaded_twice_at_once(
@@ -669,18 +674,23 @@ def test_a_job_lncrawl_did_not_confirm_is_not_sent_again() -> None:
             assert not isinstance(raised.value, WebnovelUnavailable)  # polls would try again
 
 
-def test_empty_settings_mean_the_default(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("blank", ["", " "])
+def test_empty_settings_mean_the_default(monkeypatch: pytest.MonkeyPatch, blank: str) -> None:
     for name in (
         "DATA_DIR",
+        "INGEST_DIR",
         "MAX_UPLOAD_MB",
         "MAX_WEBDAV_MB",
         "SESSION_DAYS",
         "LNCRAWL_TIMEOUT",
         "LNCRAWL_VERIFY_TLS",
+        "FORWARDED_ALLOW_IPS",
     ):
-        monkeypatch.setenv(f"BOOKSHELF_{name}", " " if name == "LNCRAWL_VERIFY_TLS" else "")
+        monkeypatch.setenv(f"BOOKSHELF_{name}", blank)
+    monkeypatch.delenv("FORWARDED_ALLOW_IPS", raising=False)
     settings = Settings.from_env()
-    assert settings.data_dir == Path("./data")
+    assert settings.data_dir == Path("./data") and settings.ingest_dir is None
+    assert settings.forwarded_allow_ips == "127.0.0.1"
     assert (settings.max_upload_mb, settings.max_webdav_mb, settings.session_days) == (200, 200, 30)
     assert settings.lncrawl_timeout == 60 and settings.lncrawl_verify_tls is True
 

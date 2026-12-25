@@ -162,3 +162,18 @@ test('unsaved preferences stay with their user', async () => {
     assert.deepEqual(requests.map(r => r.data), [{ fontSize: 120 }])
     assert.equal(unsynced.unsavedPrefs(1), null)
 })
+
+test('a book opened in a background tab counts no time before it is looked at', async t => {
+    let now = Date.now()
+    t.mock.method(Date, 'now', () => now)
+    t.after(() => { delete globalThis.document })
+    globalThis.document = { hidden: true }
+    const position = open(1)
+    position.update(place(4))
+    now += 600_000
+    document.hidden = false
+    position.resume()
+    now += 3000
+    await position.leave()
+    assert.deepEqual(requests.map(r => r.data.seconds), [3])
+})

@@ -2,6 +2,7 @@ import errno
 import io
 import os
 import shutil
+import sys
 from pathlib import Path
 
 import pytest
@@ -194,6 +195,37 @@ def test_a_failed_copy_leaves_no_file_in_the_library(
     with pytest.raises(OSError, match="No space"):
         storage.store_book(source, 1, "Author/Book.epub")
     assert not (storage.library_root(1) / "Author" / "Book.epub").exists()
+
+
+def test_a_move_never_overwrites_a_file_that_took_the_name_meanwhile(
+    admin_client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    storage = admin_client.app.state.storage
+    admin_client.post("/settings/naming", data={"pattern": "{title}"})
+    book_id = upload(admin_client, "a.txt", b"mine").json()["id"]
+    root, unique_relative = storage.library_root(1), storage.unique_relative
+
+    def upload_meanwhile(*args: object, **kwargs: object) -> str:
+        free = unique_relative(*args, **kwargs)
+        monkeypatch.undo()
+        (root / free).write_bytes(b"theirs")
+        return free
+
+    monkeypatch.setattr(storage, "unique_relative", upload_meanwhile)
+    admin_client.post(f"/books/{book_id}", data={"title": "Dune"})
+    files = {path.name: path.read_bytes() for path in root.rglob("*.txt")}
+    assert files == {"Dune.txt": b"theirs", "Dune (2).txt": b"mine"}
+    assert admin_client.get(f"/books/{book_id}/file").content == b"mine"
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows lets only administrators make links")
+def test_a_broken_link_takes_a_name(tmp_path: Path) -> None:
+    storage = Storage(tmp_path)
+    root = storage.library_root(1)
+    root.mkdir(parents=True)
+    (root / "Dune.txt").symlink_to(root / "gone.txt")
+    # If it didn't, uploads and moves would try to create "Dune.txt" forever.
+    assert storage.unique_relative(1, "Dune.txt") == "Dune (2).txt"
 
 
 def test_upload_works_on_a_share_that_refuses_chmod(
