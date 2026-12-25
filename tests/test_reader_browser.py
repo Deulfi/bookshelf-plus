@@ -64,7 +64,9 @@ def chrome() -> Iterator[Browser]:
 def site(settings: Settings) -> Iterator[httpx.Client]:
     """Bookshelf on a port of its own, without a login."""
     app = create_app(dataclasses.replace(settings, auth="none"))
-    server = uvicorn.Server(uvicorn.Config(app, port=0, log_level="warning"))
+    # without a limit, stopping can wait forever for a connection that is gone
+    config = uvicorn.Config(app, port=0, log_level="warning", timeout_graceful_shutdown=1)
+    server = uvicorn.Server(config)
     thread = threading.Thread(target=server.run)
     thread.start()
     while not server.started and thread.is_alive():
@@ -138,6 +140,15 @@ def eventually(read: Callable[[], object], wanted: object) -> None:
     while (seen := read()) != wanted and time.monotonic() < deadline:
         time.sleep(0.05)
     assert seen == wanted
+
+
+def turn(page: Page, key: str = "PageDown") -> None:
+    """The reader ignores a turn right after another, so press the key until the page turns."""
+    before = on_screen(page)
+    deadline = time.monotonic() + 5
+    while on_screen(page) == before and time.monotonic() < deadline:
+        page.keyboard.press(key)
+        page.wait_for_timeout(50)
 
 
 def drag(page: Page, dx: int = 0, dy: int = 0) -> Callable[[], None]:
@@ -216,12 +227,10 @@ def test_pages_show_every_line_once(site: httpx.Client, page: Page, columns: int
     for number in range(1, pages + 1):
         eventually(lambda n=number: counter(page), f"Page {number} / {pages}")
         lines += on_screen(page)
-        page.wait_for_timeout(150)  # a turn right after another is dropped
-        page.keyboard.press("PageDown")
+        turn(page)
     assert lines == ["Chapter 1", *(f"Chapter 1, line {n}." for n in range(LINES))]
     eventually(lambda: first_line(page), "Chapter 2")
-    page.wait_for_timeout(150)
-    page.keyboard.press("PageUp")
+    turn(page, "PageUp")
     eventually(lambda: counter(page), f"Page {pages} / {pages}")
     assert on_screen(page)[-1] == f"Chapter 1, line {LINES - 1}."
 
@@ -234,10 +243,9 @@ def test_every_chapter_starts_on_a_new_page(site: httpx.Client, page: Page) -> N
     for key, chapters in [("PageDown", pages), ("PageUp", pages[::-1])]:
         for number, lines in enumerate(chapters):
             if number:
-                page.keyboard.press(key)
+                turn(page, key)
             eventually(lambda: on_screen(page), lines)
             assert text_starts_at(page) == pytest.approx(60, abs=1)  # the side margin is 6%
-            page.wait_for_timeout(150)
 
 
 def test_vertical_pages_have_one_row_of_lines(site: httpx.Client, page: Page) -> None:
@@ -250,8 +258,7 @@ def test_vertical_pages_have_one_row_of_lines(site: httpx.Client, page: Page) ->
     pages = int(counter(page).split(" / ")[1])
     lines = on_screen(page)
     for number in range(2, pages + 1):
-        page.wait_for_timeout(150)
-        page.keyboard.press("PageDown")
+        turn(page)
         eventually(lambda n=number: counter(page), f"Page {number} / {pages}")
         lines += on_screen(page)
     assert lines == ["Chapter 1", *(f"Chapter 1, line {n}." for n in range(LINES))]
@@ -351,9 +358,8 @@ def test_the_place_survives_another_reading_mode(site: httpx.Client, page: Page)
     site.put("/api/reader/prefs", json={"flow": "paginated"})
     open_book(page, add_book(site, "a.epub", make_chapter_epub(chapters=3, lines=LINES)))
     while "Chapter 2, line 0." not in on_screen(page):  # so that chapter 1 was open before
-        page.keyboard.press("PageDown")
-        page.wait_for_timeout(150)
-    page.keyboard.press("PageDown")
+        turn(page)
+    turn(page)
     eventually(lambda: "Chapter 2" in on_screen(page), False)
     page.wait_for_timeout(400)
     line = on_screen(page)[0]
