@@ -123,7 +123,8 @@ def _cover(archive: zipfile.ZipFile, package: ET.Element, base_dir: str) -> byte
         meta = package.find(".//opf:meta[@name='cover']", NS)
         reference = meta.get("content", "") if meta is not None else ""
         if reference in by_id:
-            href = by_id[reference].get("href")
+            if "html" not in (by_id[reference].get("media-type") or ""):  # not the cover page
+                href = by_id[reference].get("href")
         elif reference:
             href = reference
 

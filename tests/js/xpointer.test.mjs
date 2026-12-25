@@ -37,6 +37,11 @@ test('a position names the chapter file and the paragraph, counted from 1', () =
     assert.equal(from(head.children[0].childNodes[0]), null)
 })
 
+test('a fixed page has no text range: its file is the position', () => {
+    assert.equal(toXPointer(6, null), '/body/DocFragment[7]/body')
+    assert.equal(at(toXPointer(6, null)), body)
+})
+
 test('a chapter mark between two paragraphs belongs to the next one', () => {
     // Books converted from Kindle files have an empty <a id> there.
     const [first, second, last] = [el('a'), el('a'), el('a')]

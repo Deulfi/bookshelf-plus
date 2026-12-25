@@ -17,6 +17,7 @@ from __future__ import annotations
 import copy
 import json
 import logging
+import os
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -210,11 +211,11 @@ def load_server_overrides(storage: Storage) -> dict[str, Any]:
     overrides: dict[str, Any] = {}
     for part in PARTS:
         path = storage.reader_dir / f"{part}.json"
-        if not path.is_file():
-            continue
         try:
             data = {part: json.loads(path.read_text(encoding="utf-8-sig"))}
             validate_override(data)
+        except FileNotFoundError:
+            continue
         except (OSError, ValueError, ReaderConfigError) as error:
             logger.warning("Ignoring %s: %s", path, error)
             continue
@@ -236,13 +237,18 @@ def server_config_text(storage: Storage) -> str:
 
 def _write_json(path: Path, value: Any) -> None:
     """Replace a configuration file as a whole; None removes it."""
-    if value is None:
-        path.unlink(missing_ok=True)
-        return
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temp = path.with_suffix(".json.tmp")
-    temp.write_text(json.dumps(value, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-    temp.replace(path)  # atomic: a reader never sees a half-written file
+    try:
+        if value is None:
+            path.unlink(missing_ok=True)
+            return
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temp = path.with_suffix(".json.tmp")
+        temp.write_text(json.dumps(value, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        temp.replace(path)  # atomic: a reader never sees a half-written file
+    except OSError as error:
+        raise ReaderConfigError(
+            f"The server could not save the file: {error.strerror or error}."
+        ) from error
 
 
 def save_server_config(storage: Storage, text: str) -> None:
@@ -281,6 +287,10 @@ def user_config_text(storage: Storage, user: User) -> str:
         return user_config_path(storage, user).read_text(encoding="utf-8-sig", errors="replace")
     except FileNotFoundError:
         return ""
+    except OSError as error:
+        raise ReaderConfigError(
+            f"The server could not read the file: {error.strerror or error}."
+        ) from error
 
 
 def user_config_error(storage: Storage, user: User) -> str | None:
@@ -294,6 +304,7 @@ def user_config_error(storage: Storage, user: User) -> str | None:
 
 def save_user_config(storage: Storage, user: User, text: str) -> None:
     """Replace the user's whole override file (the "Advanced" JSON editor)."""
+    user_config_text(storage, user)  # raises if the editor could not show what this replaces
     data = parse_override(text)  # raises ReaderConfigError
     _write_json(user_config_path(storage, user), data or None)
 
@@ -340,13 +351,16 @@ def get_prefs(db: Session, user: User) -> dict[str, Any]:
 
 
 def save_prefs(db: Session, user: User, prefs: Any) -> dict[str, Any]:
-    """Store the values chosen in the settings panel: a flat object of simple values."""
+    """Store values chosen in the settings panel (a flat object of simple values) on top of the
+    ones saved before, which another device may have changed since. None removes a value."""
     _require(isinstance(prefs, dict), "Preferences must be a JSON object.")
     for key, value in prefs.items():
         _require(
             isinstance(key, str) and (value is None or isinstance(value, str | int | float | bool)),
             "Preferences must be simple values.",
         )
+    merged = {**get_prefs(db, user), **prefs}
+    prefs = {key: value for key, value in merged.items() if value is not None}
     text = json.dumps(prefs, separators=(",", ":"))
     _require(len(text.encode()) <= MAX_PREFS_BYTES, "Too many preferences.")
     profile = db.get(ReaderProfile, user.id) or ReaderProfile(user_id=user.id)
@@ -360,12 +374,12 @@ def plugin_urls(storage: Storage) -> list[str]:
     """URLs of the drop-in bar element plugins in ``<data_dir>/reader/plugins/*.js``. The
     modification time is part of the URL, so browsers fetch a plugin again after an update."""
     folder = storage.reader_dir / "plugins"
-    if not folder.is_dir():
+    if not os.path.isdir(folder):  # folder.is_dir() fails if it is closed to the server
         return []
     return [
         f"/reader/plugins/{quote(path.name)}?v={int(path.stat().st_mtime)}"
         for path in sorted(folder.glob("*.js"))
-        if path.is_file()
+        if os.path.isfile(path)
     ]
 
 
@@ -374,17 +388,17 @@ def plugin_file(storage: Storage, name: str) -> Path | None:
     if Path(name).name != name or not name.endswith(".js"):
         return None
     path = storage.reader_dir / "plugins" / name
-    return path if path.is_file() else None
+    return path if os.path.isfile(path) else None
 
 
 def font_urls(storage: Storage) -> list[str]:
     """URLs of the server owner's fonts, which the app keeps for offline reading."""
     folder = storage.reader_dir / "fonts"
-    if not folder.is_dir():
+    if not os.path.isdir(folder):
         return []
     return [
         f"/reader/fonts/{quote(path.name)}"
-        for path in sorted(folder.iterdir())
+        for path in sorted(folder.glob("*"))  # iterdir() fails for a closed folder
         if font_file(storage, path.name) is not None
     ]
 
@@ -394,4 +408,4 @@ def font_file(storage: Storage, name: str) -> Path | None:
     if Path(name).name != name or Path(name).suffix.lower() not in FONT_EXTENSIONS:
         return None
     path = storage.reader_dir / "fonts" / name
-    return path if path.is_file() else None
+    return path if os.path.isfile(path) else None

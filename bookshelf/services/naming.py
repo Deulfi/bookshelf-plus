@@ -45,7 +45,7 @@ _INVALID_CHARS = re.compile(r"[\\/:*?\"<>|\x00-\x1f\x7f]")
 _VALUE_LIMIT = 100
 _SEGMENT_LIMIT = 110
 # Linux allows 255 bytes per name, and a Chinese character takes 3, an emoji 4. This leaves room
-# for " (2)", the extension and the temporary name of ``Storage.replace_book_file``.
+# for " (2)" and the extension.
 _SEGMENT_BYTES = 200
 # Device names Windows and SMB shares refuse, with or without an extension.
 _RESERVED = re.compile(r"(con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³]) *(\.|$)", re.IGNORECASE)

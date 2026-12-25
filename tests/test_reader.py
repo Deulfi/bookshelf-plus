@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import html
 import json
+import os
 import re
+import sys
 
 import pytest
 from fastapi.testclient import TestClient
@@ -131,7 +133,6 @@ def test_server_files_and_user_override_layer_on_defaults(
     admin_client: TestClient, settings: Settings
 ) -> None:
     reader_dir = settings.data_dir / "reader"
-    reader_dir.mkdir()
     (reader_dir / "themes.json").write_text(
         json.dumps([{"id": "server", "label": "Server", "bg": "#111", "fg": "#eee"}])
     )
@@ -172,6 +173,15 @@ def test_prefs_roundtrip(admin_client: TestClient) -> None:
     response = admin_client.put("/api/reader/prefs", json=prefs)
     assert response.status_code == 200
     assert bootstrap(admin_client.get(f"/read/{book_id}").text)["prefs"] == prefs
+
+
+def test_prefs_add_to_what_another_device_saved(admin_client: TestClient) -> None:
+    admin_client.put("/api/reader/prefs", json={"theme": "sepia", "fontSize": 22})
+    saved = admin_client.put("/api/reader/prefs", json={"fontSize": 26})
+    assert saved.json() == {"theme": "sepia", "fontSize": 26}
+    # null: back to the default, as "Reset to defaults" sends it
+    saved = admin_client.put("/api/reader/prefs", json={"theme": None, "margin": None})
+    assert saved.json() == {"fontSize": 26}
 
 
 @pytest.mark.parametrize("body", [[1, 2], {"nested": {"a": 1}}, "text"])
@@ -246,6 +256,49 @@ def test_broken_file_is_ignored_and_reported(admin_client: TestClient) -> None:
     assert page.status_code == 200
     assert bootstrap(page.text)["config"]["layout"]["top"] != ["toc"]
     assert "is ignored because it has an error" in admin_client.get("/settings").text
+
+
+def test_files_the_server_cannot_read_or_save_are_explained(admin_client: TestClient) -> None:
+    own = settings_path(admin_client, "admin")
+    own.mkdir(parents=True)  # a folder in its place: even root can't read or replace that
+    (admin_client.app.state.storage.reader_dir / "layout.json").mkdir()
+    book_id = upload(admin_client, "c.epub", make_chapter_epub()).json()["id"]
+    assert admin_client.get(f"/read/{book_id}").status_code == 200
+    assert "error: The server could not read the file: " in admin_client.get("/settings").text
+
+    bars = {"layout": {"top": ["exit"]}}
+    for url, action in (("/settings/reader", "read"), ("/settings/reader/server", "save")):
+        message = f"The server could not {action} the file: "
+        response = admin_client.post(url, data={"config": json.dumps(bars)})
+        assert response.status_code == 422 and message in response.text
+        response = admin_client.post(f"{url}/layout", json=bars)
+        assert response.status_code == 422 and message in response.json()["error"]
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32" or os.geteuid() == 0, reason="no folder is closed to these users"
+)
+@pytest.mark.parametrize("mode", [0o000, 0o444])
+@pytest.mark.parametrize("folder", [".", "users", "plugins", "fonts", "taps"])
+def test_a_folder_closed_to_the_server_does_not_stop_the_reader(
+    admin_client: TestClient, folder: str, mode: int
+) -> None:
+    """The owner made it as root to add a font; the server runs as a user of its own."""
+    reader_dir = admin_client.app.state.storage.reader_dir
+    for name in ("users/admin.json", "plugins/a.js", "fonts/a.ttf", "taps/a.txt"):
+        (reader_dir / name).parent.mkdir(parents=True)
+        (reader_dir / name).write_text("{}")
+    book_id = upload(admin_client, "c.epub", make_chapter_epub()).json()["id"]
+    (reader_dir / folder).chmod(mode)
+    try:
+        for url in (f"/read/{book_id}", "/settings", "/api/reader/layout", "/api/offline"):
+            assert admin_client.get(url).status_code == 200
+        for url in ("/reader/plugins/a.js", "/reader/fonts/a.ttf"):
+            assert admin_client.get(url).status_code in (200, 404)
+        saved = admin_client.post("/settings/reader/layout", json={"layout": {"top": ["exit"]}})
+        assert saved.status_code == (422 if folder in (".", "users") else 200)
+    finally:
+        (reader_dir / folder).chmod(0o755)
 
 
 def test_layout_editor_keeps_the_rest_of_the_file(admin_client: TestClient) -> None:
@@ -397,7 +450,6 @@ def test_layout_editor_data(admin_client: TestClient) -> None:
     admin_client.post("/settings/reader/layout", json={"layout": {"top": ["toc"]}})
     data = admin_client.get("/api/reader/layout").json()
     assert data["layout"]["top"] == ["toc"]
-    assert data["defaultLayout"]["top"] != ["toc"]
     assert data["limits"]["autohide"]["delayMs"] == [500, 60000]
     assert data["plugins"] == []
 

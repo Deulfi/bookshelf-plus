@@ -184,17 +184,19 @@ def test_a_failed_copy_leaves_no_file_in_the_library(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     storage = Storage(tmp_path)
-    source = tmp_path / "upload"
+    source, root = tmp_path / "upload", storage.library_root(1)
     source.write_bytes(b"whole book")
 
-    def full_disk(source, target, length=0):
-        target.write(b"whole")
+    def full_disk(source: Path, target: Path) -> None:
+        target.write_bytes(b"whole")
+        # The server can be killed here, and a scan would add half a book.
+        assert list(storage.library_files(root)) == []
         raise OSError(errno.ENOSPC, "No space left on device")
 
-    monkeypatch.setattr(shutil, "copyfileobj", full_disk)
+    monkeypatch.setattr(shutil, "copyfile", full_disk)
     with pytest.raises(OSError, match="No space"):
         storage.store_book(source, 1, "Author/Book.epub")
-    assert not (storage.library_root(1) / "Author" / "Book.epub").exists()
+    assert list(root.iterdir()) == []
 
 
 def test_a_move_never_overwrites_a_file_that_took_the_name_meanwhile(

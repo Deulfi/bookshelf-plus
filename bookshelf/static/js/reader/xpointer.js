@@ -67,8 +67,9 @@ function blockAfter(mark) {
 
 /** XPointer for the start of a range in spine item `index` (its document is range's). */
 export function toXPointer(index, range) {
-    let node = range?.startContainer
-    if (!node) return null
+    // only fixed pages have no range, and there a page is a file
+    if (!range) return `/body/DocFragment[${index + 1}]/body`
+    let node = range.startContainer
     if (node.nodeType === 1) node = node.childNodes[range.startOffset] ?? node
     if (node.nodeType !== 1) node = node.parentElement
     while (node && INLINE.has(name(node)) && node.parentElement)

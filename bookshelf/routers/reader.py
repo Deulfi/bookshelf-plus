@@ -247,14 +247,11 @@ def put_prefs(db: DB, user: CurrentUser, prefs: Any = Body()) -> JSONResponse:
 @router.get("/api/reader/layout")
 def layout_editor_data(user: CurrentUser, storage: AppStorage, scope: str = "user") -> JSONResponse:
     """Everything the bar editor on the settings page needs. ``scope=server`` (admins) edits
-    the server-wide bars, which start from the built-in defaults instead of the user's file."""
+    the server-wide bars."""
     server = scope == "server" and user.is_admin
-    server_layout = reader_config.effective_config(storage, None)["layout"]
-    own_layout = reader_config.effective_config(storage, user)["layout"]
     return JSONResponse(
         {
-            "layout": server_layout if server else own_layout,
-            "defaultLayout": reader_config.load_defaults()["layout"] if server else server_layout,
+            "layout": reader_config.effective_config(storage, None if server else user)["layout"],
             "plugins": reader_config.plugin_urls(storage),
             "limits": reader_config.LAYOUT_NUMBERS,
         }

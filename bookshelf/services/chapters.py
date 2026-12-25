@@ -58,7 +58,8 @@ class Outline:
     """Spine length and the table of contents as (spine index, title), in reading order.
     ``spine_sizes`` (uncompressed bytes per spine item) turns positions into percentages.
     ``anchors`` holds each TOC entry's ``#fragment`` (or None); ``source`` and ``spine_hrefs``
-    let ``section`` read a spine file when anchors need resolving."""
+    let ``section`` read a spine file when anchors need resolving. ``fixed_pages`` is a picture
+    book, where every spine item is a page of a fixed size."""
 
     spine_length: int
     toc: tuple[tuple[int, str], ...]
@@ -66,6 +67,7 @@ class Outline:
     anchors: tuple[str | None, ...] = ()
     spine_hrefs: tuple[str, ...] = field(default=(), compare=False)
     source: tuple[str, int, int] | None = field(default=None, compare=False)
+    fixed_pages: bool = False
 
     @property
     def front_matter(self) -> int:
@@ -267,6 +269,8 @@ def fraction_of(outline: Outline, progress: str | None) -> float | None:
     index = spine_index(progress)
     if index is None or index >= outline.spine_length:
         return None
+    if outline.fixed_pages:  # a page on the screen counts as read, like in the web reader
+        return outline.fraction_at(index, 1.0)
     path = _path_in_file(progress)
     section = outline.section(index) if path.strip("/") else None
     order = section.order_of(path) if section else None
@@ -338,6 +342,9 @@ def _outline(path: str, mtime_ns: int, size: int) -> Outline:
             item.get("id"): item for item in package.findall(".//opf:manifest/opf:item", NS)
         }
         spine_ids = [ref.get("idref") for ref in package.findall(".//opf:spine/opf:itemref", NS)]
+        # shortcut: misses older books that say it only in Apple's or Kobo's display-options.xml,
+        # read that file too if one turns up
+        layout = package.findtext(".//opf:meta[@property='rendition:layout']", "", NS)
         sizes = {info.filename: info.file_size for info in archive.infolist()}
         position = {}
         spine_sizes = []
@@ -377,6 +384,7 @@ def _outline(path: str, mtime_ns: int, size: int) -> Outline:
         anchors=tuple(fragment for _, _, fragment in kept),
         spine_hrefs=tuple(spine_hrefs),
         source=(path, mtime_ns, size),
+        fixed_pages=layout.strip() == "pre-paginated",
     )
 
 

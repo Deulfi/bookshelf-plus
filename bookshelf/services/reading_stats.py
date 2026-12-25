@@ -30,12 +30,10 @@ class StatsBook(koreader_stats.BookStats):
 
     web_seconds: int = 0  # part of ``seconds`` that was logged here (no pages)
 
-    def seconds_left(self, fraction_read: float | None = None) -> int | None:
+    def seconds_left(self, fraction_read: float) -> int | None:
         """Estimated reading time left, based on this book's average time per KOReader page."""
         if not self.total_pages or self.pages_read <= 0:
             return None
-        if fraction_read is None:
-            fraction_read = min(self.pages_read / self.total_pages, 1.0)
         remaining_pages = max(self.total_pages * (1 - fraction_read), 0)
         return round((self.seconds - self.web_seconds) / self.pages_read * remaining_pages)
 

@@ -9,7 +9,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path, PurePath
-from typing import BinaryIO
+from typing import Any, BinaryIO
 
 from sqlalchemy import (
     Select,
@@ -172,17 +172,13 @@ def _register(
     storage: Storage,
     user: User,
     metadata: BookMetadata,
-    *,
-    relative: str,
-    fmt: str,
-    size: int,
-    document_hash: str,
-    filename: str,
+    **file: Any,
 ) -> Book:
-    """Add a book for a file that is in the user's library folder (uploaded or scanned)."""
+    """Add a book for a file that is in the user's library folder (uploaded or scanned);
+    ``file`` is what ``_set_file`` takes."""
     book = Book(
         user_id=user.id,
-        title=metadata.title or filename,
+        title=metadata.title or file["filename"],
         author=metadata.author,
         series=metadata.series,
         series_index=metadata.series_index,
@@ -190,15 +186,7 @@ def _register(
         language=metadata.language,
         publisher=metadata.publisher,
     )
-    _set_file(
-        storage,
-        book,
-        relative=relative,
-        fmt=fmt,
-        size=size,
-        document_hash=document_hash,
-        filename=filename,
-    )
+    _set_file(storage, book, **file)
     db.add(book)
     db.commit()
     return book
@@ -254,17 +242,27 @@ def replace_file(
         if document_hash == book.partial_md5:
             raise LibraryError("That is the same file this book already has.")
         _check_hash_is_free(db, book, document_hash)
-        relative = storage.replace_book_file(book, temp_path, fmt)
-        _switch_to_file(
-            db,
-            storage,
-            book,
-            relative=relative,
-            fmt=fmt,
-            size=size,
-            document_hash=document_hash,
-            filename=filename,
-        )
+        relative, old_file, new_file = storage.replace_book_file(book, temp_path, fmt)
+        try:
+            _switch_to_file(
+                db,
+                storage,
+                book,
+                relative=relative,
+                fmt=fmt,
+                size=size,
+                document_hash=document_hash,
+                filename=filename,
+            )
+        except Exception:
+            if new_file is not None:
+                new_file.unlink(missing_ok=True)
+            raise
+        if old_file is not None:
+            try:
+                old_file.unlink(missing_ok=True)
+            except OSError as error:  # the next scan adds it as a book of its own
+                logger.warning("Could not delete %s: %s", old_file, error)
         return book
     except OSError as error:
         db.rollback()
@@ -273,10 +271,16 @@ def replace_file(
         temp_path.unlink(missing_ok=True)
 
 
+def _hash_on_disk(path: Path) -> str:
+    if not path.stat().st_size:  # a download that has just begun, a copy to a full disk
+        raise LibraryError("The file is empty.")
+    return partial_md5(path)
+
+
 def refresh_from_disk(db: Session, storage: Storage, book: Book, path: Path) -> bool:
     """A scan found ``book``'s file changed in place (a new version copied over it): take over
     its new hash like ``replace_file``. False if it turned out unchanged."""
-    document_hash = partial_md5(path)
+    document_hash = _hash_on_disk(path)
     size = path.stat().st_size
     if document_hash == book.partial_md5:
         if book.file_size != size:
@@ -307,38 +311,20 @@ def _check_hash_is_free(db: Session, book: Book, document_hash: str) -> None:
         raise DuplicateBookError(other)
 
 
-def _switch_to_file(
-    db: Session,
-    storage: Storage,
-    book: Book,
-    *,
-    relative: str,
-    fmt: str,
-    size: int,
-    document_hash: str,
-    filename: str,
-) -> None:
-    """Point ``book`` at its new file and move everything keyed by the old KOReader document
-    IDs (position, web reader and Readest time, sessions) to the new ones, so devices that sync
-    the new file continue where the old one was. KOReader's own statistics stay with the old
-    file, as they do in KOReader.
+def _switch_to_file(db: Session, storage: Storage, book: Book, **file: Any) -> None:
+    """Point ``book`` at its new file (``_set_file``) and move everything keyed by the old KOReader
+    document IDs (position, web reader and Readest time, sessions) to the new ones, so devices
+    that sync the new file continue where the old one was. KOReader's own statistics stay with
+    the old file, as they do in KOReader.
 
     A moved position keeps its place (an XPointer names a file and a paragraph, which a web
     novel's new version still has), but its percentage was measured on the old file: a book
     read to the end at 151 chapters is not finished at 166. So it is measured again."""
     old_ids = (book.partial_md5, book.filename_md5)
-    outline = _set_file(
-        storage,
-        book,
-        relative=relative,
-        fmt=fmt,
-        size=size,
-        document_hash=document_hash,
-        filename=filename,
-    )
+    outline = _set_file(storage, book, **file)
     book.file_updated_at = utcnow()
     progress.move_book_progress(db, book, old_ids, outline)
-    reading_log.move_document(db, book.user_id, old_ids[0], document_hash)
+    reading_log.move_document(db, book.user_id, old_ids[0], book.partial_md5)
     db.commit()
 
 
@@ -357,7 +343,7 @@ def import_from_disk(db: Session, storage: Storage, user: User, path: Path) -> B
     fmt = _supported_format(path.name)
     relative = path.relative_to(root).as_posix()
 
-    document_hash = partial_md5(path)
+    document_hash = _hash_on_disk(path)
     same_file = _duplicate_scope(storage, user).where(Book.partial_md5 == document_hash)
     copies = db.scalars(same_file).all()
     for existing in copies:

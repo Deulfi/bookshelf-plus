@@ -164,10 +164,14 @@ def make_chapter_epub(
     return _epub(opf, contents)
 
 
-def make_epub3(chapters: int = 2, nav: str | None = "", ncx: bool = False) -> bytes:
+def make_epub3(
+    chapters: int = 2, nav: str | None = "", ncx: bool = False, fixed: bool = False
+) -> bytes:
     """An EPUB 3: roles refine the creators, the series is a collection, and the cover and the
     table of contents (a nav document) are marked by properties. ``nav`` is added to the text of
-    that document, None leaves its file out; ``ncx`` adds the EPUB 2 table of contents."""
+    that document, None leaves its file out; ``ncx`` adds the EPUB 2 table of contents. With
+    ``fixed`` it is a picture book: every file is a page of a fixed size."""
+    layout = '<meta property="rendition:layout">pre-paginated</meta>' if fixed else ""
     numbers = range(1, chapters + 1)
     items = "".join(
         f'<item id="ch{i}" href="ch{i}.xhtml" media-type="application/xhtml+xml"/>' for i in numbers
@@ -186,7 +190,7 @@ def make_epub3(chapters: int = 2, nav: str | None = "", ncx: bool = False) -> by
     <meta refines="#author" property="role" scheme="marc:relators">aut</meta>
     <dc:language>en</dc:language>
     <meta property="belongs-to-collection" id="series">Compilers</meta>
-    <meta refines="#series" property="group-position">3</meta>
+    <meta refines="#series" property="group-position">3</meta>{layout}
   </metadata>
   <manifest>
     <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>

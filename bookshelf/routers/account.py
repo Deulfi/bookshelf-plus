@@ -24,7 +24,11 @@ def _render_settings(request: Request, db: DB, user: User, status_code: int = 20
     server_url = str(request.base_url).rstrip("/")
     storage = request.app.state.storage
     config_path = reader_config.user_config_path(storage, user)
-    extra.setdefault("reader_config_text", reader_config.user_config_text(storage, user))
+    try:
+        config_text = reader_config.user_config_text(storage, user)
+    except reader_config.ReaderConfigError:  # reader_file_error says why
+        config_text = ""
+    extra.setdefault("reader_config_text", config_text)
     extra.setdefault("reader_file_error", reader_config.user_config_error(storage, user))
     if user.is_admin:
         extra.setdefault("server_config_text", reader_config.server_config_text(storage))

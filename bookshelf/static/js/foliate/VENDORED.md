@@ -57,7 +57,7 @@ us (no `submodules: true` in CI, no special Docker checkout, plain `git clone`).
    lower a search match on screen), `renderer.nextSection/prevSection/setStyles`, the
    renderer's `scroll` event and the view's `relocate`, `load` and `link` events (`link` marks
    a jump for the go back / go forward history).
-4. Test in the browser (there are no automated tests for the reader's JavaScript):
+4. Run `node --test "tests/js/*.test.mjs"`, then test in the browser:
    scroll and page mode, chapter auto-advance at the end of a chapter, themes (the page
    background must follow the theme), opening at a saved KOReader XPointer, a sync conflict
    dialog, and its chapter label on a book with several chapters per file (see below).

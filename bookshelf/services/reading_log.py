@@ -234,20 +234,7 @@ def move_document(db: Session, user_id: int, old: str, new: str) -> None:
             WebReadingTime.user_id == user_id, WebReadingTime.document == old
         )
     ).all():
-        target = db.get(WebReadingTime, (user_id, new, bucket.hour))
-        if target is None:
-            db.add(
-                WebReadingTime(
-                    user_id=user_id,
-                    document=new,
-                    hour=bucket.hour,
-                    seconds=bucket.seconds,
-                    last_read=bucket.last_read,
-                )
-            )
-        else:
-            target.seconds += bucket.seconds
-            target.last_read = max(target.last_read, bucket.last_read)
+        _add_to_hour(db, user_id, new, bucket.hour, bucket.seconds, bucket.last_read)
         db.delete(bucket)
     db.execute(
         update(ReadingSession)

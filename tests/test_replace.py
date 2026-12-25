@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import os
 import shutil
 import time
@@ -10,13 +11,14 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
+from sqlalchemy.exc import OperationalError
 
 from bookshelf.models import Book, ReadingProgress, ReadingSession, User, WebReadingTime
 from bookshelf.security import md5_hex
 from bookshelf.services import library
 from bookshelf.services.reading_log import add_time
 
-from .conftest import ADMIN, make_chapter_epub, make_epub, upload
+from .conftest import ADMIN, make_chapter_epub, make_epub, make_epub3, upload
 from .test_queries import card_titles
 
 SYNC = {"x-auth-user": ADMIN[0], "x-auth-key": md5_hex(ADMIN[1])}
@@ -77,7 +79,7 @@ def test_replace_keeps_the_book_and_moves_progress_and_time(admin_client: TestCl
     assert "Reading sessions" in page
 
 
-def test_a_newer_position_on_the_new_file_wins(admin_client: TestClient) -> None:
+def test_what_was_read_in_the_new_file_already_is_kept(admin_client: TestClient) -> None:
     book_id = upload(admin_client, "novel.epub", make_chapter_epub("N", 3)).json()["id"]
     old = _book(admin_client, book_id)
     _read_old_version(admin_client, old)
@@ -100,9 +102,13 @@ def test_a_newer_position_on_the_new_file_wins(admin_client: TestClient) -> None
             )
         )
         db.commit()
+        add_time(db, db.scalar(select(User.id)), new_hash, 60, 1_800_000_060)  # in the same hour
     assert _replace(admin_client, book_id, "novel.epub", v2).status_code == 303
     synced = admin_client.get(f"/syncs/progress/{new_hash}", headers=SYNC).json()
     assert synced["percentage"] == 0.9
+    with admin_client.app.state.sessionmaker() as db:
+        [hour] = db.scalars(select(WebReadingTime))
+        assert (hour.document, hour.seconds, hour.last_read) == (new_hash, 360, 1_800_000_060)
 
 
 def test_replace_errors(admin_client: TestClient) -> None:
@@ -141,6 +147,64 @@ def test_replace_with_another_format_renames_the_file(admin_client: TestClient) 
     assert storage.find_book_file(new).read_bytes() == fb2
     assert not old_path.exists()
     assert [p.name for p in old_path.parent.iterdir()] == ["novel.fb2"]  # no staging leftovers
+
+
+def test_a_new_format_deletes_the_old_file_only_after_the_save(
+    admin_client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Without its file, the next scan would drop the entry and everything edited in it."""
+    book_id = upload(admin_client, "novel.epub", make_epub()).json()["id"]
+    old = _book(admin_client, book_id)
+    path = admin_client.app.state.storage.find_book_file(old)
+
+    def locked(*args: object) -> None:
+        assert path.exists()  # the server can be killed here
+        raise OperationalError("UPDATE", {}, Exception("database is locked"))
+
+    with monkeypatch.context() as patch:
+        patch.setattr(library.reading_log, "move_document", locked)
+        with pytest.raises(OperationalError):
+            _replace(admin_client, book_id, "novel.txt", b"new")
+    assert [p.name for p in path.parent.iterdir()] == ["novel.epub"]
+    assert _book(admin_client, book_id).file_path == old.file_path
+
+    assert _replace(admin_client, book_id, "novel.txt", b"new").status_code == 303
+    assert [p.name for p in path.parent.iterdir()] == ["novel.txt"]
+
+
+def test_an_old_file_that_cannot_be_deleted_is_no_error(
+    admin_client: TestClient, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    book_id = upload(admin_client, "novel.epub", make_epub()).json()["id"]
+    path = admin_client.app.state.storage.find_book_file(_book(admin_client, book_id))
+    unlink = Path.unlink
+
+    def in_use(self: Path, missing_ok: bool = False) -> None:
+        if self == path:
+            raise PermissionError(errno.EACCES, "Permission denied")
+        unlink(self, missing_ok)
+
+    monkeypatch.setattr(Path, "unlink", in_use)
+    assert _replace(admin_client, book_id, "novel.txt", b"new").status_code == 303
+    assert admin_client.get(f"/books/{book_id}/file").content == b"new"
+    assert f"Could not delete {path}" in caplog.text
+
+
+def test_the_ending_of_a_replaced_file_can_be_in_capitals(admin_client: TestClient) -> None:
+    """On a disk that ignores case, "Novel.EPUB" and "Novel.epub" are one file: the new one."""
+    storage = admin_client.app.state.storage
+    path = storage.library_root(1) / "A" / "Novel.EPUB"
+    path.parent.mkdir(parents=True)
+    path.write_bytes(make_epub(title="Old"))
+    os.utime(path, (time.time() - 60,) * 2)
+    with admin_client.app.state.sessionmaker() as db:
+        library.sync_library(db, storage, db.scalar(select(User)))
+        book_id = db.scalar(select(Book.id))
+
+    new = make_epub(title="New")
+    assert _replace(admin_client, book_id, "new.epub", new).status_code == 303
+    assert _book(admin_client, book_id).file_path == "A/Novel.epub"
+    assert [(p.name, p.read_bytes()) for p in path.parent.iterdir()] == [("Novel.epub", new)]
 
 
 def test_scan_picks_up_a_file_replaced_in_the_library_folder(admin_client: TestClient) -> None:
@@ -213,6 +277,22 @@ def test_a_finished_web_novel_is_no_longer_finished_after_new_chapters(
     page = admin_client.get(f"/books/{book_id}").text
     assert "Chapter 4 of 8" in page
     assert "38%" in page
+
+
+@pytest.mark.parametrize(
+    ("page", "pages", "percentage"), [(5, 10, 0.5), (10, 10, 1.0), (10, 12, 10 / 12)]
+)
+def test_a_fixed_page_counts_up_to_its_end_in_a_new_file_too(
+    admin_client: TestClient, page: int, pages: int, percentage: float
+) -> None:
+    """Like in the web reader: a picture book that was read to the end stays finished."""
+    old, new = make_epub3(10, fixed=True), make_epub3(pages, nav=" (new)", fixed=True)
+    book_id = upload(admin_client, "pictures.epub", old).json()["id"]
+    url = f"/api/books/{book_id}/position"
+    position = {"progress": f"/body/DocFragment[{page}]/body", "fraction": page / 10}
+    assert admin_client.put(url, json=position).status_code == 200
+    assert _replace(admin_client, book_id, "pictures.epub", new).status_code == 303
+    assert admin_client.get(url).json()["percentage"] == pytest.approx(percentage, abs=0.01)
 
 
 def test_a_new_format_never_overwrites_a_file_that_took_the_name_meanwhile(

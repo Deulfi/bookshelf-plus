@@ -19,6 +19,7 @@ pattern's name, and a file named like a built-in one replaces it. Bad files are 
 from __future__ import annotations
 
 import logging
+import os
 from typing import Any
 
 from ..storage import Storage
@@ -83,9 +84,10 @@ def load_patterns(storage: Storage) -> list[dict[str, Any]]:
     ``[{"id": name, "rows": [...]}]`` (built-ins first, a file replaces a built-in of its name)."""
     patterns = {name: parse(text) for name, text in BUILT_IN.items()}
     folder = storage.reader_dir / "taps"
-    if folder.is_dir():
-        for path in sorted(folder.iterdir(), key=lambda p: p.name.casefold()):
-            if not path.is_file() or path.name.startswith(".") or not path.stem:
+    # folder.is_dir(), iterdir() and is_file() fail for a folder closed to the server.
+    if os.path.isdir(folder):
+        for path in sorted(folder.glob("*"), key=lambda p: p.name.casefold()):
+            if not os.path.isfile(path) or path.name.startswith(".") or not path.stem:
                 continue
             try:
                 patterns[path.stem] = parse(path.read_text(encoding="utf-8-sig"))

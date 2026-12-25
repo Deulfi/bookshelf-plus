@@ -110,6 +110,8 @@ class Storage:
     def ensure_dirs(self) -> None:
         for directory in (self.books_dir, self.covers_dir, self.tmp_dir, self.files_dir):
             directory.mkdir(parents=True, exist_ok=True)
+        with contextlib.suppress(OSError):  # optional: no reason not to start
+            self.reader_dir.mkdir(exist_ok=True)
 
     def remove_stale_uploads(self) -> None:
         """Delete the temp files of uploads that a stopped server left behind. Only ones older
@@ -197,7 +199,7 @@ class Storage:
                     os.replace(source, target)
                 return free
             try:
-                # Hold the name, like ``store_book``: others can want it at the same moment.
+                # Hold the name: others can want it at the same moment.
                 target.open("xb").close()
             except FileExistsError:
                 continue
@@ -220,50 +222,45 @@ class Storage:
                 raise
             return free
 
-    def store_book(self, source: Path, user_id: int, relative: str) -> str:
-        """Copy a temp file into the user's library without overwriting; returns the path used."""
-        root = self.library_root(user_id)
-        while True:
-            relative = self.unique_relative(user_id, relative)
-            target = root / relative
-            target.parent.mkdir(parents=True, exist_ok=True)
-            with source.open("rb") as src:
-                try:
-                    # Exclusive create: a second upload of the same title that picked this name
-                    # at the same moment must not overwrite the first file.
-                    out = target.open("xb")
-                except FileExistsError:
-                    continue
-                try:
-                    with out:
-                        shutil.copyfileobj(src, out, 1024 * 1024)
-                except BaseException:
-                    target.unlink(missing_ok=True)  # a scan would import the cut-off file
-                    raise
-            return relative
-
-    def replace_book_file(self, book: Book, source: Path, fmt: str) -> str:
-        """Put ``source`` where ``book``'s file is (a new version of it) and return the path
-        used: the same one, or the same name with the new extension if the format changed. The
-        copy goes next to the target first, so the swap is atomic even across file systems."""
-        located = self._locate(book)
-        root, current = located if located else (self.library_root(book.user_id), None)
-        relative = PurePosixPath(book.file_path).with_suffix(f".{fmt}").as_posix()
+    @contextlib.contextmanager
+    def _staged(self, source: Path, root: Path, relative: str) -> Iterator[Path]:
+        """A copy of ``source`` under a hidden name next to where it is going, so the move there
+        is atomic: a scan never finds half a book, even if the server is killed meanwhile."""
         target = root / relative
         target.parent.mkdir(parents=True, exist_ok=True)
         staging = target.with_name(f".{uuid.uuid4().hex}.part")  # not longer for a long name
         try:
             shutil.copyfile(source, staging)
-            if relative == book.file_path:
-                os.replace(staging, target)
-            else:
-                relative = self._move_file(staging, root, book.user_id, relative, own=current)
-                target = root / relative
+            yield staging
         finally:
             staging.unlink(missing_ok=True)
-        if current is not None and not _same_file(current, target):
-            current.unlink(missing_ok=True)
-        return relative
+            self.prune_empty_parents(target.parent, root)
+
+    def store_book(self, source: Path, user_id: int, relative: str) -> str:
+        """Copy a temp file into the user's library without overwriting; returns the path used."""
+        root = self.library_root(user_id)
+        with self._staged(source, root, relative) as staging:
+            return self._move_file(staging, root, user_id, relative, own=None)
+
+    def replace_book_file(
+        self, book: Book, source: Path, fmt: str
+    ) -> tuple[str, Path | None, Path | None]:
+        """Put ``source`` where ``book``'s file is (a new version of it) and return the path
+        used: the same one, or the same name with the new extension if the format changed. In
+        that case also the old file, to delete once the book is saved, and the new one, to
+        delete if that fails."""
+        located = self._locate(book)
+        root, current = located if located else (self.library_root(book.user_id), None)
+        relative = PurePosixPath(book.file_path).with_suffix(f".{fmt}").as_posix()
+        with self._staged(source, root, relative) as staging:
+            if relative == book.file_path:
+                os.replace(staging, root / relative)
+                return relative, None, None
+            relative = self._move_file(staging, root, book.user_id, relative, own=current)
+        target = root / relative
+        if current is not None and _same_file(current, target):  # only "EPUB" became "epub"
+            return relative, None, None
+        return relative, current, target
 
     def find_book_file(self, book: Book) -> Path | None:
         located = self._locate(book)

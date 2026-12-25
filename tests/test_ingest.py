@@ -274,6 +274,37 @@ def test_sync_skips_files_that_are_still_being_written(env, age):
     assert library_service.sync_library(db, storage, user) == 1
 
 
+def test_an_empty_file_is_not_a_book_yet(env):
+    """A download that has just begun, or a copy to a full disk."""
+    db, storage, user, ingest = env
+    logs: list[str] = []
+    _drop(ingest, "Dune.epub", b"")
+    assert library_service.sync_library(db, storage, user, log=logs.append) == 0
+    assert logs == ["skipped Dune.epub: The file is empty."]
+    _drop(ingest, "Dune.epub", make_epub(title="Dune Messiah"))
+    assert library_service.sync_library(db, storage, user) == 1
+    book = db.scalar(select(Book))
+    assert book.title == "Dune Messiah" and book.has_cover
+
+
+def test_an_empty_file_is_not_a_new_version(env):
+    """The book would lose its document ID, and with it the devices that sync it."""
+    db, storage, user, ingest = env
+    epub = make_epub()
+    _drop(ingest, "Dune.epub", epub)
+    library_service.sync_library(db, storage, user)
+    book = db.scalar(select(Book))
+    document = book.partial_md5
+    logs: list[str] = []
+    _drop(ingest, "Dune.epub", b"")
+    library_service.sync_library(db, storage, user, log=logs.append)
+    assert logs == ["skipped the new version of Dune.epub: The file is empty."]
+    assert book.partial_md5 == document
+    _drop(ingest, "Dune.epub", epub)
+    library_service.sync_library(db, storage, user)
+    assert book.file_updated_at is None
+
+
 def test_files_dated_in_the_future_are_imported_and_updated(env):
     """From a USB stick or a file server in another time zone."""
     db, storage, user, ingest = env

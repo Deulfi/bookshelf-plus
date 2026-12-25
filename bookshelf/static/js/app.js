@@ -503,7 +503,8 @@
   });
 
   /* A dropped folder shows up as a zero-byte "file" that never uploads, so walk folders and
-     pick out the books inside. Entries must be read synchronously, before the first await. */
+     pick out the books inside, without those the browser can't read. Entries must be read
+     synchronously, before the first await. */
   const bookExtensions = input.accept.split(",");
   const isBook = (file) => bookExtensions.includes(`.${file.name.split(".").pop().toLowerCase()}`);
 
@@ -515,13 +516,13 @@
     const files = [];
     const walk = async (entry) => {
       if (entry.isFile) {
-        const file = await new Promise((resolve, reject) => entry.file(resolve, reject));
-        if (isBook(file)) files.push(file);
+        const file = await new Promise((resolve) => entry.file(resolve, () => resolve(null)));
+        if (file && isBook(file)) files.push(file);
       } else if (entry.isDirectory) {
         const reader = entry.createReader();
         let batch;
         do {
-          batch = await new Promise((resolve, reject) => reader.readEntries(resolve, reject));
+          batch = await new Promise((resolve) => reader.readEntries(resolve, () => resolve([])));
           for (const child of batch) await walk(child);
         } while (batch.length);
       }

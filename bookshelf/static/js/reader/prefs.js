@@ -10,7 +10,7 @@ export class Prefs extends EventTarget {
     #url
     #controls
     #userId
-    #dirty // changed here and not saved yet
+    #unsaved // what was changed here and not saved yet: { key: value }, or null
     #timer = null
     values
 
@@ -20,10 +20,9 @@ export class Prefs extends EventTarget {
         this.#config = config
         this.#url = url
         this.#controls = new Map(allControls(config).map(c => [c.key, c]))
-        const unsaved = unsavedPrefs(userId)
-        this.values = this.#normalize({ ...controlDefaults(config), ...serverPrefs, ...unsaved })
-        this.#dirty = Boolean(unsaved)
-        if (unsaved) this.#scheduleSave()
+        this.#unsaved = unsavedPrefs(userId)
+        this.values = this.#normalize({ ...controlDefaults(config), ...serverPrefs, ...this.#unsaved })
+        if (this.#unsaved) this.#scheduleSave()
     }
 
     #normalize(values) {
@@ -46,19 +45,22 @@ export class Prefs extends EventTarget {
         const next = control ? normalizeValue(control, value, this.#config) : value
         if (this.values[key] === next) return
         this.values = { ...this.values, [key]: next }
-        this.#changed([key])
+        this.#changed({ [key]: next })
     }
 
+    /** Back to the defaults. null makes the server forget a value, also that of a setting which is
+     *  hidden by now, so a default that is changed later counts too. */
     reset() {
+        const changes = Object.fromEntries(Object.keys(this.values).map(key => [key, null]))
         this.values = this.#normalize(controlDefaults(this.#config))
-        this.#changed([...this.#controls.keys()])
+        this.#changed(changes)
     }
 
-    #changed(keys) {
-        this.#dirty = true
-        keepUnsavedPrefs(this.#userId, this.values)
+    #changed(changes) {
+        this.#unsaved = { ...this.#unsaved, ...changes }
+        keepUnsavedPrefs(this.#userId, this.#unsaved)
         this.#scheduleSave()
-        this.dispatchEvent(new CustomEvent('change', { detail: { keys } }))
+        this.dispatchEvent(new CustomEvent('change', { detail: { keys: Object.keys(changes) } }))
     }
 
     #scheduleSave() {
@@ -66,22 +68,22 @@ export class Prefs extends EventTarget {
         this.#timer = setTimeout(() => this.flush(), SAVE_DELAY)
     }
 
-    /** Save what was changed here. Without changes nothing is sent: this page's values may be
-     *  older than what another device saved since. */
+    /** Save what was changed here, and nothing else: this page's other values may be older than
+     *  what another device saved since. */
     async flush() {
         clearTimeout(this.#timer)
-        if (!this.#dirty) return
-        const values = this.values
+        const changes = this.#unsaved
+        if (!changes) return
         try {
             const res = await fetch(this.#url, {
                 method: 'PUT',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(values),
+                body: JSON.stringify(changes),
                 keepalive: true,
             })
             if (!res.ok) throw new Error(`HTTP ${res.status}`)
-            if (values !== this.values || !this.#dirty) return
-            this.#dirty = false
+            if (changes !== this.#unsaved) return // changed again meanwhile
+            this.#unsaved = null
             forgetUnsavedPrefs(this.#userId)
             this.dispatchEvent(new Event('saved'))
         } catch (error) {

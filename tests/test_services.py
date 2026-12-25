@@ -146,6 +146,24 @@ def test_a_damaged_container_file_does_not_cost_the_title(tmp_path: Path) -> Non
     assert extract_metadata(path, "epub", path.name).title == "Emma"
 
 
+def test_an_epub_that_names_its_cover_page_gets_the_picture(tmp_path: Path) -> None:
+    path = tmp_path / "book.epub"
+    with zipfile.ZipFile(path, "w") as archive:
+        archive.writestr(
+            "book.opf",
+            """<package xmlns="http://www.idpf.org/2007/opf" version="2.0">
+              <metadata><meta name="cover" content="page"/></metadata>
+              <manifest>
+                <item id="page" href="cover.xhtml" media-type="application/xhtml+xml"/>
+                <item id="picture" href="cover.png" media-type="image/png"/>
+              </manifest>
+            </package>""",
+        )
+        archive.writestr("cover.xhtml", "<html/>")
+        archive.writestr("cover.png", "picture")
+    assert extract_metadata(path, "epub", path.name).cover == b"picture"
+
+
 def test_a_damaged_cover_does_not_cost_the_title_and_author(tmp_path: Path) -> None:
     """One wrong byte in the picture: its checksum doesn't match, and zipfile refuses it."""
     epub = tmp_path / "scan 0001.epub"
