@@ -179,6 +179,19 @@ class PageStatEvent(Base):
     total_pages: Mapped[int] = mapped_column(default=0)
 
 
+class ReadingReport(Base):
+    """A report of the web reader that was counted, by the key the browser gave it. Kept for a
+    while (``reading_log.REPORTS_KEPT``) so a re-sent one is not counted twice."""
+
+    __tablename__ = "reading_reports"
+
+    user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
+    )
+    key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    received_at: Mapped[int] = mapped_column(index=True)  # unix seconds
+
+
 class ReadingProgress(Base):
     """Progress as reported by KOReader, keyed by its document hash (not by book id)."""
 

@@ -19,7 +19,13 @@ const LIST = "/offline";
 const MAX_BYTES = 1024 ** 3; // the book being read is kept even if it is larger
 const UNREACHABLE = [502, 503, 504]; // a proxy answers, Bookshelf doesn't
 
-self.addEventListener("install", () => self.skipWaiting());
+self.addEventListener("install", (event) => {
+  self.skipWaiting();
+  // Nothing here answers a PUT, and on the way through here the last report of a reader that is
+  // being closed often gets lost. Only Chrome can skip the worker; elsewhere the report arrives
+  // with the next page (js/reader/unsynced.js).
+  event.addRoutes?.({ condition: { requestMethod: "PUT" }, source: "network" });
+});
 
 self.addEventListener("activate", (event) => {
   event.waitUntil(
